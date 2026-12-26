@@ -1,8 +1,6 @@
 # How uah runs a turn
 
-<!-- memoria:export id="summary" -->
 A uah session owns the conversation. The engine executes a run, and the terminal displays ordered events from the session.
-<!-- /memoria:export -->
 
 1. [Follow the request](#follow-the-request)
 2. [Find the owning package and test](#where-to-look-next)
@@ -29,9 +27,7 @@ uah
 
 The supervisor (`uah-core/run/harness`), events (`uah-core/run/core`), coordinator and durable operations share one [module pin](../../go.mod). The standalone `uagent` command builds from core. The archived module’s forwarding prototype stayed on a local branch. See the [runtime boundary](../design/model.md#runtime-boundary) for ownership and [the migration](../design/196-runtime/README.md) for the old import paths.
 
-<!-- memoria:import src="../../internal/engine/README.md#summary" -->
 The embedded engine runs uah-core's packages inside uah, so messages, model, effort, fast mode, and the permission mode reach a live run. It keeps uagent's guards, session lock, and run records, applies the command rules, and writes the runner's own session files.
-<!-- /memoria:import -->
 
 ## Where to look next
 

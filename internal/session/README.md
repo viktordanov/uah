@@ -1,11 +1,8 @@
-<!-- memoria:section id="overview" files="session.go loop.go events.go" -->
 # Sessions
 
 A session is the long-lived object the TUI and `uah exec` talk to. It owns the settings, a queue of messages, at most one live run, pending approvals, and the hooks, and it merges run events and its own events into one ordered stream.
 
-<!-- memoria:export id="summary" -->
 A session owns its settings, a message queue, at most one live run, pending approvals, and its hooks on one goroutine, and merges run events and its own events into one ordered stream. Messages queue while the agent works, a steer reaches the running agent when the engine allows it, and an interrupt keeps the queue. An active goal (`/goal`) keeps the agent working, run after run, until the model marks it complete or a guard stops it.
-<!-- /memoria:export -->
 
 1. [The loop](#the-loop)
 2. [Messages: queue, steer, interrupt](#messages-queue-steer-interrupt)
@@ -17,9 +14,7 @@ A session owns its settings, a message queue, at most one live run, pending appr
 8. [Files and history](#files-and-history)
 9. [Events](#events)
 10. [Tests](#tests)
-<!-- /memoria:section -->
 
-<!-- memoria:section id="loop" files="session.go loop.go runs.go mcp.go" -->
 ## The loop
 
 Each run passes the session’s child identity to the engine in `Options.Subagent`. A direct resume checks the saved parent and `subagent` source as well as the ID and launch options. An older child with a plain UUID can therefore hand new tool results to its parent and cannot acquire desktop access on resume.
@@ -45,9 +40,7 @@ A child watchdog uses `InterruptOnce`. If the run is already stopping, a repeate
 An `Options.Interactive` session connects the engine's MCP servers as it opens, when the engine is an `engine.MCPStarter` (`mcp.go`), with no message and no model request: a terminal host that waits for a server's `initialize` before it sends the first prompt can then start uah. A goroutine waits until each server has started or failed, then the loop shows a notice for each one that did not start (an error for a `required` one, explaining that only runs that can use it will fail) and sends `MCPStarted`. Runs, `/clear` and subagents reuse these connections. A run can start before `MCPStarted` arrives. The engine sends a `Notice` naming any servers still pending after the shared 250 ms grace period. A headless `uah exec` run starts the servers in its scope on demand.
 
 `MCPServers` reports the servers for `/mcp` (`engine.MCPLister`), and `MCP` hands the TUI the engine's `mcp.Manager` (`engine.MCPClient`) for the user's own use of them: prompts as slash commands and resources after "@". A run picks up a server's changed tools, or a server reconnected after a login, when it starts; the session does nothing for that. `Skills` lists the skills a run in the session's workspace may load, for the TUI's "$" menu (`engine.SkillLister`; none from an engine without it).
-<!-- /memoria:section -->
 
-<!-- memoria:section id="messages" files="dispatch.go liveinput.go runs.go inject.go held.go history.go shell.go review.go side.go" -->
 ## Messages: queue, steer, interrupt
 
 `AskSide` forwards a bounded text question to the optional `engine.SideResponder` using the current provider, endpoint and model. This call bypasses dispatch, hooks, transcript events and persistence. The panel owns its follow-ups. Closing the panel or session cancels the call.
@@ -88,9 +81,7 @@ Only a message a person sent carries the user's stamp, `core.UserInput.Origin`: 
 `RunShell(ctx, command)` runs a command the user typed (the TUI's `!` shell mode) with `Options.Shell`, a `usershell.Runner` that `internal/app` builds, outside the engine. It runs at once, in any state, also while a run is live, as Codex's user shell commands do. `ShellStarted`, `ShellOutput`, and `ShellFinished` report it. The session's interrupt stops it, and so does `Close`. Its record, Codex's `<user_shell_command>` message with the command, exit code, duration, and output cut to 40,000 characters, is held as `Inject` holds a message, with the command's ID: it goes before the next run's messages and never starts a run. A `/clear` drops the records that wait, and leaves none for a command still running then (`ShellFinished.Cleared`); it knows them by the ID's `shellIDPrefix`, which `restoreHeld` gives to a record that an older uah saved without it. A failed, stopped, or refused command is recorded too. By default the command runs outside the sandbox and the command rules, as in Codex; `user_shell_sandbox = true` runs it in the sandbox of the current permission mode and lets a `forbidden` rule refuse it. The [shell mode design](../../docs/design/shell-mode.md) has the research and the decisions.
 
 `Review(ctx, target)` runs the TUI's `/review` and `uah review` as Codex runs its review thread. It asks the engine's `Reviewer`, `agents.Manager`, for the reviewer's settings (`ReviewSettings`), builds Codex's prompt for the target (`internal/codereview`), and hands both to the reviewer, which runs a fresh read-only session beside this one and returns its first answer, the tokens it used, and the limit that stopped it, if one did (`ReviewAnswer`; see [internal/agents](../agents/README.md#code-reviews)). One review runs at a time, in any state; the session's interrupt stops it, and so does `Close`. `ReviewStarted` (with the reviewer's model and effort), `ReviewActivity` (the reviewer's tool events, its failed commands' output, and its model responses), and `ReviewFinished` (the parsed findings, or interrupted, or the error, the tokens, and `Limit`: `ReviewTimeLimit` or `ReviewTokenLimit` when one stopped it) report it. Codex's hand-over message, a `<user_action>` with the findings or the interrupted form, is held as `Inject` holds a message: it goes before the next run's messages and never starts a run, and the sidecar keeps it until then (`saveHeld`). `ReviewStarted` names the reviewer's session (`ReviewerID`). An engine without subagents returns `ErrNoReview`. The [review design](../../docs/design/review.md) has the research and the decisions. The session picks the reviewer's session ID (`ReviewRequest.ReviewerID`). A run that starts while a review runs begins with a developer message, `reviewRunningNote`: the review is the user's, its reviewer is the agent with that ID, to leave alone unless the user asks and to reach with the agent tools if they do, and its findings come with the user's next message; it is added after the messages are marked sent, so it is never queued again as the user's.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="settings" files="settings.go dispatch.go compact.go saved.go rewind.go grants.go" -->
 ## Settings and compaction
 
 `Providers` follows `provider.Names()` in uah-core. `Settings.Validate` looks up priority support in that catalog. Ultrafast remains specific to the Codex login.
@@ -106,9 +97,7 @@ A session's grants (`sandbox.Grants`, `grants.go`) are the directories it made w
 `Compact` marks a compaction as pending; `CompactWith(focus)` adds what the summary should focus on (`/compact <focus>`). While a run is live, the engine compacts before its next model request (`Run.Compact(focus)`); while idle, `engine.Options.Compact` and `CompactFocus` ask the next run to compact first. The pending flag clears when the engine reports a manual `CompactionStarted`. `Clear` (`/clear`) at once drops the session's [goal](#goals), as Codex's `/clear` starts a thread without one, and the records of the commands the user [typed](#messages-queue-steer-interrupt) before it. It passes a request ID through `Run.Clear` or `engine.Options.ClearID`. The clear stays pending until it succeeds. Then the model's next request starts fresh in the same session.
 
 `Rewind(messageID)` goes back to before a message, as Codex's backtrack: the message and everything after it leave the agent's context, and the next message continues from there. It needs an idle session with nothing queued or waiting for its hooks (`ErrRewindBusy`) and an engine that implements `engine.Rewinder` (`ErrNoRewind` otherwise, as for a subagent's session). The engine records the cut next to the session file, which keeps every item, and returns `engine.Rewound`, which the session emits, and the inputs with their original IDs that went to the agent in the same batch before the message (a notification, a shell command's record, an earlier queued message): the session holds them again, ahead of anything held since, so they go with the next message. A subagent the cut branch started keeps running, and its notification still reaches the agent with a later message. `Load` adds each saved rewind as `engine.Rewound` to the run before it. See the [rewind design](../../docs/design/rewind.md).
-<!-- /memoria:section -->
 
-<!-- memoria:section id="approvals" files="approvals.go questions.go" -->
 ## Approvals
 
 The session gives each run an `approval.Ask` (`askFunc`), which the engine calls when a command, patch, MCP call or desktop action needs approval. It chooses, in order:
@@ -121,9 +110,7 @@ The session gives each run an `approval.Ask` (`askFunc`), which the engine calls
 The agent waits while an approval is open. Several can be open at once, since the engine decides the calls of one model response together; each has its own ID and answer. An interrupt, the end of the run, or `Close` declines every pending approval of the run (`ApprovalResolved` with `decline`), so a waiting run can always stop. An ask whose context ends withdraws its prompt as declined, or as approved when the context ends with `approval.ErrNowAllowed`: a "don't ask again" on another prompt allowed it meanwhile. If an answer arrives after the context ends but before the loop receives the withdrawal, the withdrawal still determines the recorded decision. `engine.Options.AskAnytime` asks outside a run: a subagent's approval shows in its parent's session even while the parent is idle, and stays open until it is answered, its context ends, or the session closes. The rules and the auto-reviewer run before this ask; see [the permission pipeline](../approval/README.md).
 
 The agent's questions (`request_user_input`, `questions.go`) go the same way, without hooks or rules: an interactive session gives each run `engine.Options.AskUser` (`askUserFunc`; nil otherwise, so no one is asked in `uah exec`). The ask hands the questions to the loop, which emits `QuestionsAsked` and waits for `AnswerQuestions` with the same ID and the answers in Codex's encoding, with no time limit. An interrupt, the end of the run, or `Close` cancels them (`QuestionsAnswered` with `Canceled`), as it declines approvals, and an ask whose context ends withdraws them. A subagent's questions come through `engine.Options.AskUserAnytime`, as its approvals come through `AskAnytime`: they carry the asking agent (`QuestionsAsked.AgentID` and `AgentPath`), stay open after the run ends and while no run is live, and only `Close` cancels them. `SkipQuestions` skips them: the ask returns `engine.ErrQuestionsSkipped`, and `QuestionsAnswered` has `Skipped`. The session's own agent's questions cannot be skipped. A subagent's own session (a parent, `SourceSubagent`, or a `subagent-` ID, as when the user resumes a child directly) never asks through its events, which no one reads: it asks through `Options.AskUser`, its parent's asker, or offers no questions. See the [questions design](../../docs/design/questions.md).
-<!-- /memoria:section -->
 
-<!-- memoria:section id="hooks" files="hooks.go dispatch.go runs.go" -->
 ## Hooks
 
 The session runs the hooks of its events; `internal/hooks` runs the commands. A single worker goroutine runs hook jobs one at a time, in order, and posts each decision back to the loop, so a slow hook never blocks the loop.
@@ -140,9 +127,7 @@ The model still receives the full message with the hook context attached. The in
 | `PermissionRequest` | In the approval ask, above |
 
 PreToolUse and PreCompact hooks run in the engine, on the coordinator's goroutine. Each hook run is reported as `HookRan`, once with outcome `running` as it starts and once with its result. The hook contract and trust are in [internal/hooks](../hooks/README.md).
-<!-- /memoria:section -->
 
-<!-- memoria:section id="goals" files="goal.go runs.go loop.go" -->
 ## Goals
 
 The session keeps Codex's `/goal` (`goal.go`; the [goal package](../goal/README.md) holds the texts and the [design record](../../docs/design/goal.md) the decisions): one goal, in the sidecar's `goal` field, restored when the session opens (`GoalUpdated` with `GoalRestored`, after `SessionOpened`). `Options.Goals` gives the `[goals]` settings; a session with a `Parent` (a subagent's, `/review`'s reviewer) has no goal and refuses every call with `ErrGoalsOff`, as `[features] goals = false` does.
@@ -175,9 +160,7 @@ The next run receives each goal change as a `user_goal` record. Its `uah-goal-re
 **The tools.** Each run gets `engine.Options.Goal` (`goalTool`), which the engine calls for `get_goal`, `create_goal`, and `update_goal`; the call reaches the loop as `cmdGoalTool` and gets Codex's result or refusal (`onGoalTool`). A goal the model creates makes the live run a goal run, with the default budget unless the call names one; `update_goal` sets `complete` from any status and `blocked` or `paused` only from `active`, so a budget limit stays.
 
 Events: `GoalUpdated` (the goal, the `Change`: set, edited, status, usage, or restored, and `By`: user, model, or uah), `GoalContinued` (a run the session started for the goal), and `GoalCleared`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="persistent" files="persistent.go runs.go dispatch.go rewind.go sidecar.go" -->
 ## Persistent mode
 
 At effort `persistent` (`EffortPersistent`, in `SessionEfforts` but not in the ranked `Efforts`), a root session on a model whose catalog entry has Codex's persistent mode tells the model so with Codex's developer messages (`persistent.go`; the [persistent package](../persistent/README.md) holds the texts and the [design record](../../docs/design/persistent-mode.md) the decisions). `Options.Persistent` gives the session each model's mode and fallback effort; `internal/app` builds it from the catalog.
@@ -187,9 +170,7 @@ At effort `persistent` (`EffortPersistent`, in `SessionEfforts` but not in the r
 - **What the history holds** comes from the developer messages the runner recorded, not from what was sent: a message a run never recorded goes again with the next run if it is still needed. It is kept in the sidecar's `persistent` field for a resume. A rewind may cut the messages, so after one the next run says them again in full.
 - **Where the mode cannot run** the session runs the model's fallback effort (its catalog default, else high) and says so in a `Notice`: on a subagent's session, and on a model whose entry does not have the mode, when the session opens and on `SetSettings`. A subagent forked from a parent whose history has held the mode's messages (`Options.InheritsPersistent`, from `engine.LiveSettings.PersistentHistory`) turns the copied messages off with its first run. Before each run the session settles the effort again, so a model whose refreshed list lost the mode runs at its fallback.
 - **A compaction** keeps the mode's messages ([compaction](../compaction/README.md)).
-<!-- /memoria:section -->
 
-<!-- memoria:section id="files" files="sidecar.go name.go lookup.go unused.go pickercache.go remove.go inuse.go tempdir.go history.go pages.go historycontext.go prior.go agentwatch.go patches.go cachestats.go cachereader.go disk.go diskactivity.go diskline.go diskfiles.go diskimages.go diskcache.go cachemanage.go cachepublish_darwin.go cachepublish_linux.go cachepublish_other.go cachelease.go cachelocks.go cachefamily.go cachefiles.go cachepath.go cacheinventory.go cachebudget.go cachewatch.go cachewatch_darwin.go cachewatch_other.go prune.go scratchprune.go usageprune.go usageitems.go usagerewrite.go usagestage.go usageruns.go" -->
 ## Files and history
 
 The session sidecar stores the explicit `service_tier` so a resumed session can distinguish priority from ultrafast. Older sidecars with only `fast: true` resume in priority mode.
@@ -253,9 +234,7 @@ The runner's session files and uagent's run records are the source of truth; the
 - **Prompt cache.** `CacheRequests` reads a loaded session's model requests for the [cache accounting](../usage/README.md#session-prompt-cache): each response's tokens and times, the run's model, the effort from the request's `model_attempt` line in the run's `stderr.log` (its `request_effort`, which keys the cache and an effort update leaves at the session's base, else its `effort`; else the run's latest settings), and whether a compaction or rewind came before it. `CacheStats(stateDir, id)` loads the session and attributes its misses; `uah sessions show` and agentbench's `-cache-sessions` use the same two functions. The TUI's `/usage` and `/status` ask after each run, so they read through a `CacheReader` (`cachereader.go`, by `store.CacheStats`), which gives the same requests but keeps what it read of each run: the events the accounting reads, each stretch of the others as one event at the stretch's latest time (so a compaction or rewind lands between the same requests), and the run's attempt lines. A run is read again only when its events file's or `stderr.log`'s size or modification time changed; the run summaries, the history before the first run and the compaction and rewind logs are read on every ask. It keeps one session, the last asked for.
 
 Listing and search go through the rebuildable SQLite index in [internal/store](../store/README.md), which falls back to `Sessions` when the index cannot be used.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="events" files="events.go name.go approvals.go questions.go shell.go session.go runs.go review.go mcp.go" -->
 ## Events
 
 `Events()` carries the runner's events (from the uagent supervisor in `uah-core/run/core`), the engine's events, and these session events:
@@ -280,7 +259,6 @@ Listing and search go through the rebuildable SQLite index in [internal/store](.
 `uah exec --json` writes them as JSONL, and the TUI reduces them into its state.
 
 `Options.Stream` asks the engine for the model's text as it arrives (`engine.Options.Stream`): `engine.TextDelta`, `ReasoningDelta`, and `StreamReset` join the stream before the runner's final message. The TUI and `uah exec --json` set it; plain `uah exec` and subagents do not.
-<!-- /memoria:section -->
 
 ## Tests
 

@@ -1,8 +1,6 @@
 # Make and verify a change
 
-<!-- memoria:export id="summary" -->
 Start with one observable behavior. Keep the failing example, fix it in the package that owns it and run the same check on the final revision.
-<!-- /memoria:export -->
 
 Read the [local rules](../ledger/AGENT-RULES.md) for checkout, privacy and commit boundaries. Use the [turn trace](../architecture/README.md) to choose the smallest relevant test.
 
@@ -20,11 +18,9 @@ Read the [local rules](../ledger/AGENT-RULES.md) for checkout, privacy and commi
 3. Before merging, run the full race suite and lint below. Use `SHELL=/bin/bash go test -race ./...` for the shell fixtures and follow the [build cache rules](../ledger/AGENT-RULES.md#build-caches). Verify `go build ./...` and `git merge-tree --write-tree <base> HEAD` on the tested revision.
 4. Keep one change per commit, e.g. `fix(session): keep the queue ordered`. Record the branch, tested commit, behavior, checks, anything unverified and the next concrete action. Only merge or push when authorized. After a push to `main`, run `scripts/ci-wait` in the background; CI does not run on a push to another branch. Record local verification, integration and publication separately.
 
-<!-- memoria:import src="../../README.md#development-commands" -->
 ```sh
 go run ./cmd/uah --version   # build and run
 go test -race ./...          # unit and end-to-end tests
 go test -race -short ./...   # the same without the slow ones (backoff waits, built runners, the bench dry run)
 scripts/lint                 # lint for Linux and macOS with CI's golangci-lint version
 ```
-<!-- /memoria:import -->

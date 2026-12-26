@@ -1,9 +1,6 @@
-<!-- memoria:section id="overview" files="model.go codex.go bundled.json catalog-sources.json cmd/modelgen/main.go cmd/modelgen/merge.go cmd/modelgen/encode.go cmd/modelexport/main.go" -->
 # Model catalog
 
-<!-- memoria:export id="summary" -->
 uah asks the provider which models the login can use, as Codex does: the list comes from the provider at runtime, is cached for five minutes with its ETag, and falls back to Codex's bundled catalog only when the provider cannot be asked. A new model therefore needs no uah release. When the provider's list is at hand, a model it lacks is refused with the nearest names: by `/model`, by `spawn_agent`, and as a warning in `uah doctor`; `-m` at start and the configuration's `model` are not checked: the model goes to the provider as written.
-<!-- /memoria:export -->
 
 This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The [source record](catalog-sources.json) identifies the bundled sources. The original provider behavior was checked against Codex `rust-v0.156.1` and unreal-agent v0.1.1.
 
@@ -52,9 +49,7 @@ To replay the initial pin offline, use the 13 provider rows already recorded for
 git show 1eafb511:internal/models/bundled.json | jq '.models |= .[:13]' > "$work/response.json"
 go run ./internal/models/cmd/modelexport -from "$work/response.json" > "$work/provider.json"
 ```
-<!-- /memoria:section -->
 
-<!-- memoria:section id="models" files="model.go suggest.go" -->
 ## Models and catalogs
 
 Lists are ordered by Codex's `priority`, lowest first; a model without a priority comes after the others. Hidden models (Codex's visibility `hide`) are accepted but menus do not offer them.
@@ -66,9 +61,7 @@ Lists are ordered by Codex's `priority`, lowest first; a model without a priorit
 `Manager.EffortUpdates` says whether a request's effort can change with a `configuration_update` item in the history ([effort updates](../engine/README.md#adaptive-effort)), as Codex's `reasoning_effort_override_enabled` (`core/src/client.rs`): on openai or openai-codex, for a model whose entry has `supports_reasoning_effort_updates`, from the provider's last list when it has the model, else the bundled one. The bundled flags come from the ChatGPT backend's list: every gpt-6 model but gpt-reserve has one; the gpt-5 models have none.
 
 `Suggest` returns up to three near misses: the same words in another order first (`gpt-luna-6` → `gpt-6-luna`), then an edit distance within a third of the ID's length.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="profiles" files="profile.go profiles.go model.go" -->
 ## Model profiles
 
 Models count tokens differently, and they accept different changes to the history. A `Profile` keeps these facts for one model family, in one table, `profiles.go`. Each row has a comment that names its source.
@@ -93,9 +86,7 @@ Today, `compaction.EstimateTokens` reads the default row's `BytesPerToken`, `/co
 3. To give a model its own values, add a row. Use the shortest family that is correct, such as `gpt-6.3`. Keep the rows sorted by family. If the family is a prefix of another family that must not share the row, end it with a dash (`gpt-6-` does not match `gpt-6.1-sol`, and `gpt-6.1-` does not match `gpt-6.10-sol`).
 4. Do not put a window in a row. The window comes from the catalog.
 5. Add the model to `TestProfileFor_MatchesTheFamily` in `profile_test.go`, and run `go test ./internal/models`. The tests check that the rows are sorted, that there is one default row, and that every value is positive.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="sources" files="source.go providers.go" -->
 ## Sources
 
 A `Source` lists one provider's models for one login. `NewSource` builds it from the engine's configuration: the base URL (`--base-url`, `UAH_LLM_BASE_URL`), then `UAH_LLM_API_KEY`, then the provider's key variable. `Endpoints` derives from `provider.All()` in uah-core. A test checks it against the engine's provider table.
@@ -111,9 +102,7 @@ A `Source` lists one provider's models for one login. `NewSource` builds it from
 The Codex catalog is also the authority for `/speed ultrafast`: the exact model must advertise the tier for this login. For a workspace or unknown plan, uah reads the authenticated `/wham/config/bundle` requirements before offering it; a failed policy check removes Ultrafast but leaves the other speeds available. The cache identity includes the reported plan and client version.
 
 `client_version` is pinned independently of the bundled catalog, because the backend can gate new models on it; Codex sends its own version (`client_version_to_whole`). See [Refresh the bundled catalog](#refresh-the-bundled-catalog) for the approved inputs. No request follows a redirect, so credentials go only to the configured host. The ETag comes from the response header.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="cache" files="cache.go manager.go" -->
 ## The cache and the refresh
 
 `Manager.Catalog` follows Codex's `RefreshStrategy`:
@@ -125,9 +114,7 @@ The Codex catalog is also the authority for `/speed ultrafast`: the exact model 
 The cache is one file per provider, `<state-dir>/models/<provider>.json`, written through a temporary file and a rename. A file of another version is a miss; version 2 added the models' verbosity, version 3 `supports_reasoning_effort_updates`, and version 4 the persistent mode's texts. An entry is fresh for 300 seconds (Codex's `DEFAULT_MODEL_CACHE_TTL`). Each entry keeps the ETag, and a stale entry is revalidated with `If-None-Match`; a `304` renews it. An entry holds an identity: a SHA-256 of the provider, the base URL, and the account ID or API key. Another login therefore misses the cache, and the file holds no secret, as Codex scopes its cache by provider and auth. A refresh is bounded to five seconds (Codex's refresh deadline). When it fails, the manager returns the cache at any age, else the bundled list, with `Err` set. One refresh runs at a time for each provider.
 
 Shell completion calls `Cached`. It reads the provider's file without reading credentials or calling the network, else it uses the bundled list.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="calls" files="manager.go" -->
 ## Checking a model
 
 Only a list from the provider (`live` or `cached`, not empty) can refuse a model. With the bundled list or no list, any model passes as before, so a model newer than uah still works.
@@ -136,11 +123,8 @@ Only a list from the provider (`live` or `cached`, not empty) can refuse a model
 - `Manager.Validate(ctx, provider, model)` is for `spawn_agent`. It uses `OnlineIfUncached` and gives Codex's wording plus the near misses: "Unknown model \`gpt-luna-6\` for spawn_agent. Available models: gpt-6.3-astra, gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol. Did you mean \`gpt-6-luna\`?"
 
 Both return an `*UnavailableError` that matches `ErrUnavailable`, with the suggestions and the first five visible models as fields.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="extending" files="source.go modelstest/modelstest.go" -->
 ## Extension points
 
 - Add provider defaults in uah-core's `harness/llm/provider`. `NewSource` uses `/models` and `parseOpenAI` by default. Give it a dedicated path only for a different protocol or login. Verify the provider and model list tests.
 - Tests use `modelstest`: a fixed `Source` and a manager with a temporary cache, so they never call the network.
-<!-- /memoria:section -->

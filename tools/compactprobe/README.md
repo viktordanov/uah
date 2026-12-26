@@ -1,9 +1,6 @@
-<!-- memoria:section id="overview" files="main.go" -->
 # Compaction request probe
 
-<!-- memoria:export id="summary" -->
 `go run ./tools/compactprobe` sends compacted request shapes to gpt-6.2-astra on openai-codex and keeps each raw HTTP response: a history unchanged, with its tool outputs stubbed in place, with its calls and outputs deleted, without its reasoning items, and with a call that has no output. It is experiment E1 of the compaction strategies (`docs/design/compaction-strategies.md`). It makes real model calls.
-<!-- /memoria:export -->
 
 The probe uses uah's own openai-codex client and login (`embedded.DefaultProviders`), so it never reads a credential file. The client sends to a proxy on 127.0.0.1, which forwards each request to the ChatGPT backend and writes the exchange to disk. The proxy never writes a request header, and it removes `Set-Cookie` and `X-Codex-Turn-State` from the saved response headers.
 
@@ -38,4 +35,3 @@ The folder also has `history.json` (the conversation as uah's items) and `probe.
 The files contain model text. Do not commit them.
 
 The backend sends its event stream to the proxy without a `Content-Type`, and the client frames events only for `text/event-stream`. The proxy adds that header. This is a side effect of the capture, not of uah.
-<!-- /memoria:section -->

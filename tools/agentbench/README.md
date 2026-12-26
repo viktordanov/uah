@@ -1,9 +1,6 @@
-<!-- memoria:section id="overview" files="main.go bench/run.go bench/harness.go bench/ownerenv.go" -->
 # Agent benchmark
 
-<!-- memoria:export id="summary" -->
 `go run ./tools/agentbench` runs a suite of small coding tasks with `uah exec` and `codex exec` on the same model and effort, checks each result, records each run's timeline (model requests, tool calls, their overlap, tokens), and writes JSON results and a markdown report that compares uah with Codex. Running tasks uses real model calls. Use `-list` to inspect tasks or `-dry` to validate fixtures offline.
-<!-- /memoria:export -->
 
 The [performance harness](../perf/README.md) measures what uah costs around a fake model. This harness measures the agent: how long a task takes, how much of that time the model, the tools, or nothing was busy, and whether async tool calls bought anything over Codex's mostly serial loop. It is ledger item P7: the first half, the harness; the improvement loop runs on its results.
 
@@ -26,9 +23,7 @@ A task with [follow-up prompts](#follow-up-prompts) runs on uah alone: `uah exec
 Both load `~/.codex/AGENTS.md`, as both do by default. The environment drops `UAH_*`, `OPENAI_*`, `GO*`, and web-tty's variables, and sets `TMPDIR` to a shared directory in the scratch directory, which both sandboxes let commands write; the Go build cache lives there (`GOCACHE`), with `GOFLAGS=-count=1` so a slow suite is slow every time, `GOPROXY=off`, and `GOTOOLCHAIN=local`. [`-owner-env`](#the-owners-environment) gives the harness the owner's environment instead.
 
 The uah binary is built from the working tree into the scratch directory at the start, unless `-uah` names one.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="usage" files="main.go bench/run.go bench/dry.go bench/ownerenv.go bench/harness.go" -->
 ## Run it
 
 Run from the repository root. Start offline. The dry run executes each fixture's checks on both the original files and the reference solution.
@@ -130,9 +125,7 @@ The rest is the bench's: the fixture, the workspace, the check and its environme
 go run ./tools/agentbench -harness uah -mode auto -effort high -owner-env \
   -uah-env UAH_ADAPTIVE_EFFORT=2-steps -variant base -repeat 6 -out tools/agentbench/results/owner.jsonl
 ```
-<!-- /memoria:section -->
 
-<!-- memoria:section id="tasks" files="bench/task.go bench/fixture.go bench/dry.go bench/harness.go bench/run.go testdata/mcp/incidents.py" -->
 ## Tasks
 
 A task is a folder in `testdata/tasks/`:
@@ -237,9 +230,7 @@ Python tasks, the generator and check of `ci-log-triage`, and the check of `go-l
 The `e6` tasks are experiment E6 of ledger item 164 ([compaction strategies](../../docs/design/compaction-strategies.md#measures-and-decision-rules)): four chat tasks, each with two rules the user gives only in the first message, to run with a low `model_auto_compact_token_limit` so that the session compacts several times before the turns that need the rules. Their `setup` copies the base task's repository and tags it `e6-base`, and their check, `testdata/e6/check.py`, reads the rules from the agent's changes against that tag, then lays the base task's `check/` over the copy and runs its check. It prints a `CHECK functional` line and a `RULE <name>: held|broken` line per rule, last, and passes only when all pass.
 
 `go-large-repo-bug`'s repository is aws/smithy-go v1.22.4 as published, under the Apache License 2.0 (its `LICENSE` and `NOTICE` are in the repository), with one change, the planted bug: three lines removed from `encoding/httpbinding/path_replace.go` (`solution/` restores them). [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) records it; the file itself carries no notice, which would point the agent at the bug.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="timeline" files="bench/timeline.go bench/parse_uah.go bench/parse_codex.go" -->
 ## What a run records
 
 Both streams become one `Timeline` (`timeline.json`), with times in milliseconds from the moment the harness started the process:
@@ -257,9 +248,7 @@ Both streams become one `Timeline` (`timeline.json`), with times in milliseconds
 **uah** reports everything. A request ends at `model_responded`, which gives its `stop`, and starts `duration_ms` before it; its effort is the last `effort` of `run_started` or a settings `control_input`; its first byte is the matching `model_attempt` line in the run's `stderr.log` (the HTTP first byte), else the first streamed text. A call is issued at `tool_called`, starts at `tool_started`, and ends at `tool_finished`. Subagents do not appear in the main stream: the parser reads every other session file in the state directory with [`internal/sessionfile`](../../internal/sessionfile/README.md), where a request runs from its `turn` record to its `model_response`, and a call from the response that issued it to its last `tool_call_status`. This follows the runner's own trajectory adapter (`benchmarks/harbor` in unreal-agent), which orders asynchronous results by sequence, time, and the turn they arrived before.
 
 **Codex** reports neither model requests nor per-request tokens, and its events carry no times. The harness stamps each line as it reads it (Codex writes a line per event), and the parser infers requests: the model is busy from a turn's start, or from the end of the last running command, until the next command starts or the turn completes. A gap shorter than 300 ms is not a request but Codex running the next call of the same response, one after another. A patch (`file_change`), which has no start event, ends the request that issued it. A command that starts while another still runs (Codex hands the model a long command before it ends) follows a request from the last event to it, so Codex's overlap is counted where its events show it. Tokens are the turns' totals (`inferred` is `["requests", "request_tokens"]`). Codex's model time is an estimate: a request that ends in a message with no call, while a command runs, is not seen.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="metrics" files="bench/timeline.go bench/behavior.go bench/report.go bench/report_variant.go bench/turns.go bench/failures.go bench/agentuse.go bench/report_failures.go bench/cachesessions.go main.go" -->
 ## Metrics and the report
 
 Each result line holds the run's `metrics`:
@@ -350,15 +339,12 @@ The owner's home on 2026-10-03 (90 sessions, 2,429 requests, `-cache-ttl 30m`):
 | > 24 h | 1 | 1 | 0% |
 
 The cache outlived pauses of up to 30 minutes as often as short ones (about 9 in 10), so the TTL estimate is 30 minutes, not the 5 to 10 that OpenAI documents. 25 of the 301 messages (8%) came after a longer pause, and 12 of the 20 probes among them found the cache gone. Overall the cache served 94% of the input. Of the 7.9M missed tokens, 32% were other (the provider's own misses, often the request just after a session's first), 24% idle, 18% compaction, 16% effort switches, 7% cold starts, and 2% model switches. At API prices the missed input was about 13% of the usage.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="cost" files="main.go bench/timeline.go" -->
 ## Cost
 
 The estimate is uncached input, cached input, and output tokens at the `-price-*` rates, $1.25, $0.125, and $10 per million by default. Those are placeholders: no price for gpt-6.1-sol is published to the harness, and both CLIs here run on a ChatGPT login, where runs use the plan's limits rather than money. Use the token counts for comparisons; set the rates when an API price applies.
 
 In earlier smoke tests, two tasks on both harnesses took 40 to 95 seconds per run at low effort. The four runs together used about 510,000 input tokens (85% cached) and 3,000 to 5,000 output tokens. Estimate a larger comparison from a small sample of the same tasks and effort. [Check the selection](#run-it) before setting the run limit.
-<!-- /memoria:section -->
 
 ## The test
 

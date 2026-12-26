@@ -1,11 +1,8 @@
-<!-- memoria:section id="overview" files="hooks.go exec.go" -->
 # Hooks
 
 Hooks run a user's command at a session event, with Claude Code's contract, so existing hook scripts work unchanged. This package runs the commands, combines their decisions, and keeps the trust store for project hooks. The session and the engine decide when each event fires.
 
-<!-- memoria:export id="summary" -->
 Hooks run a command at a session event with Claude Code's contract: the event arrives as JSON on stdin, exit 0 continues, exit 2 blocks with stderr as the reason, and any other exit is reported and ignored. In a session under a tool policy, a PreToolUse or PermissionRequest hook that fails blocks its call instead. Project hooks run only after `uah hooks trust` records their exact commands and the content of any local script they run.
-<!-- /memoria:export -->
 
 Hooks are `[[hooks.<Event>]]` entries in the configuration; the keys are in the [configuration reference](../../docs/configuration.md#7-hooks). `uah hooks` lists the hooks for a workspace and whether each runs.
 
@@ -14,9 +11,7 @@ Hooks are `[[hooks.<Event>]]` entries in the configuration; the keys are in the 
 3. [Output and decisions](#output-and-decisions)
 4. [Trust](#trust)
 5. [Tests](#tests)
-<!-- /memoria:section -->
 
-<!-- memoria:section id="events" files="hooks.go payload.go" -->
 ## Events
 
 ```toml
@@ -47,9 +42,7 @@ command = "osascript -e 'display notification \"uah is idle\"'"
 The engine runs PreToolUse and PreCompact hooks itself, and the session runs PermissionRequest hooks in the ask the approver calls ([where each behavior lives](../engine/README.md#where-each-behavior-lives)).
 
 A subagent fires the subagent hooks only, as in Claude Code. `SessionStart`, `SessionEnd`, `UserPromptSubmit`, and `Stop` (`RootOnly`) fire for root sessions only. The tool events and `PreCompact` still fire inside a subagent, and then carry `agent_id` (the subagent's session ID, which is also `session_id`) and `parent_session_id`. `Runner.SetParents` gives the runner a lookup from a session ID to its parent; `Run` uses it to skip a root-only event and fill the two fields, and a payload that already has `agent_id`, such as `SubagentStop`'s, is left as it is. No setting makes a subagent fire the session events.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="running" files="exec.go payload.go hooks.go" -->
 ## Running a hook
 
 `Runner.Run(ctx, Input)` runs the matching hooks in configuration order (the user file's first, then each layer's, then the project file's) and stops at the first block.
@@ -60,9 +53,7 @@ A subagent fires the subagent hooks only, as in Claude Code. `SessionStart`, `Se
 4. Every result goes to the function set with `OnResult`, and a hook that runs is reported first with `OutcomeRunning`, so the TUI can show what it waits on; the session reports it as a `HookRan` event, shown in the TUI's detailed view, while blocks and failures show in both views.
 
 The session runs its hooks on one worker goroutine, in order, so a slow hook never blocks the session loop. PreToolUse hooks run on the coordinator's goroutine, as Claude Code's do, so a slow hook delays the agent up to its timeout.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="decisions" files="hooks.go payload.go exec.go" -->
 ## Output and decisions
 
 | Exit | Outcome |
@@ -102,9 +93,7 @@ fi
 For fixed command prefixes, `[approvals] forbid` in the configuration does the same without a script, and it also covers a command inside a pipeline or a list; this repository's `.uah/config.toml` uses it. A hook suits a check that needs code, such as one on the arguments of an MCP tool.
 
 To add an event: add it to `Events` in `hooks.go` and any payload fields to `Input`, then fire it where it happens with `Runner.Has` and `Runner.Run`. `internal/config` accepts `[[hooks.<Event>]]` for every name in `Events`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="trust" files="trust.go script.go" -->
 ## Trust
 
 Hooks in the user file and in the configuration layers (`~/.uah/config.d/*.toml` and `UAH_EXTRA_CONFIG`) run as written: a program that can write a layer can already write the user file. Their `Source` is the layer's name, such as `config.d/host.toml`, which `uah hooks` and `uah doctor` show. Hooks in a trusted project's `.uah/config.toml` run only after `uah hooks trust` records them in `~/.uah/trusted-hooks.json`. Trust is based on content:
@@ -114,7 +103,6 @@ Hooks in the user file and in the configuration layers (`~/.uah/config.d/*.toml`
 3. Entries written before uah hashed scripts still cover commands that run no script, in the workspace that the entry records; a command that runs a script needs trust again.
 
 An untrusted hook is skipped and reported once per command. The file is written atomically, under its folder’s lock, and a new approval is added to what the file holds by then, so approvals saved at once all stay.
-<!-- /memoria:section -->
 
 ## Tests
 

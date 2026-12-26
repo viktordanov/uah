@@ -1,8 +1,6 @@
 # Benchmarks and maintenance
 
-<!-- memoria:export id="summary" -->
 Use the performance harness to measure local costs and the agent benchmark to compare answers on coding tasks. The maintenance guides cover changes to models, API bindings and packages.
-<!-- /memoria:export -->
 
 ## Choose a measurement
 

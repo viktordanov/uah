@@ -1,9 +1,6 @@
-<!-- memoria:section id="overview" files="manager.go config.go names.go" -->
 # internal/mcp: MCP servers for the embedded engine
 
-<!-- memoria:export id="summary" -->
 uah runs the MCP servers in `[mcp_servers]` (Codex's format) on the embedded engine through the official Go SDK: stdio and streamable HTTP servers, their tools offered as `mcp__<server>__<tool>` and called without blocking the agent, Codex's resource tools, prompts as `/mcp__<server>__<prompt>` and resources as `@server:uri` in the composer (Claude Code's), restarts with backoff, tool list changes applied at the next run, Codex's approval modes, OAuth logins with `uah mcp login` kept in the OS keyring and picked up by a running session, and `uah mcp` to list, add, remove, and approve servers.
-<!-- /memoria:export -->
 
 This package owns everything MCP that is not engine or UI wiring: the configuration, starting and watching servers, naming and calling tools, OAuth, stored logins, and editing the configuration file for `uah mcp add` and `remove`. The embedded engine, `internal/app`, `cmd/uah`, and the TUI use it through a small surface: `Manager` (`RunCatalog`, `Tools`, `Started`, `Call`, `Status`, `Close`; `ListResources`, `ListResourceTemplates`, `ReadResource`, `Resources`; `Prompts`, `GetPrompt`), `Mentions`, `ResourceBlock`, `WithoutResources`, `SubmissionText`, `PathText`, `PromptText`, `SplitArgs`, `Login`, `Logout`, `AuthStatusOf`, `AddServer`, `RemoveServer`, and `SetApproval`.
 
@@ -17,9 +14,7 @@ This package owns everything MCP that is not engine or UI wiring: the configurat
 8. [Extending](#extending)
 
 The [MCP design record](../../docs/design/mcp.md) tracks the original Codex comparison, the move to Go SDK v1.9.1 and the rules for retiring a disconnected session.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="lifecycle" files="manager.go catalog.go server.go status.go transport.go stderr.go" -->
 ## Lifecycle of a server
 
 An interactive session starts all enabled servers in the background. A headless run starts only those its role and tool policy can use. Each server connects on its own goroutine and lists its tools and prompts within `startup_timeout_sec` (default 30 s). Its state goes from `starting` to `ready`, `failed` or `needs_login`. A disabled server stays `disabled`. A server that stopped can be `restarting`.
@@ -33,9 +28,7 @@ A stdio server gets only Codex's basic variables (`HOME`, `PATH`, `USER`, and a 
 A goroutine watches each connection (`watch`, then `stopped`). When a stdio server exits or an HTTP server goes away, the server becomes `restarting` and `restart` connects it again after `Options.RestartDelay` (1 s), doubling to at most 30 s, at most `MaxRestarts` (5) times in a row; a server that ran for a minute before it stopped starts the count again. Codex leaves such a server failed. An active run keeps its tools while the server restarts, and a call waits for the restart. A new run applies the same readiness rules to restarts as to initial connections. After the last failed attempt or the fifth restart in a row, the server becomes `failed`. Diagnostics retain its last tool list and the reason. A restart that gets a 401 makes the server `needs_login`. An HTTP session renewal after a 404 can finish before a scheduled restart. Settling the old wait cancels the pending restart and prevents a late dial from replacing the newer connection or its login error. `notifications/tools/list_changed` refreshes the list (`relist`) and invalidates the cached definitions for the next run. `notifications/prompts/list_changed` lists the prompts again. `Close` stops every server for good; the SDK closes a stdio server's standard input and waits up to 5 s before stopping it. After `Close`, `Start` does nothing, `Tools` fails with `ErrClosed`, and `Status` and `Started` report nothing; the closed state is set under the lock that `Start` checks, so a start that races with `Close` cannot reconnect a server.
 
 A manager belongs to one engine, which `internal/app` builds for each session it sets up. An interactive session connects the servers as it opens: the embedded engine's `StartMCP` calls `Started`, which waits like `Tools` and reports each server with its `required` key, or nothing when the manager closed meanwhile. A late report from a closed session therefore never starts its servers again. Later runs, `/clear`, and subagents on that engine use the same connections. The TUI's `/new` and `/resume` close the session, and with it the engine, before they set up the next one from the configuration, which may name other servers for another workspace: the servers reconnect once, and two connections to a server are never open at once. This follows Codex, where each session has its own MCP connection manager.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="calls" files="call.go result.go names.go" -->
 ## How a call flows
 
 1. The embedded engine filters `Manager.RunCatalog` once. It resolves both direct and discovered tools by the same qualified name, `mcp__<server>__<tool>`, each part cut to `[A-Za-z0-9_]`, at most 64 characters, with 12 hex digits of a SHA-1 when a name is too long or collides (`Qualify`, in server and tool order). Such a name follows the tool list: after a change, the plain name can go to the other tool of a collision, so a tool policy authorizes MCP tools by their server and raw name instead ([tool policy](../../docs/configuration.md#4-tool-policy)).
@@ -45,9 +38,7 @@ A manager belongs to one engine, which `internal/app` builds for each session it
 5. `convert` turns the result into text and images, as Codex does: structured content replaces the content as JSON text, images become `data:` URLs, and `isError` fails the job with the text. The runner bounds the text (40,000 characters, head and tail) before the model sees it.
 
 A job that was still running when uah stopped fails as interrupted on resume instead of calling the tool twice.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="computer" files="computer.go computer_command.go computer_action.go computer_schema.go computer_result.go computer_launch.go" -->
 ## Codex desktop connection
 
 The integration was checked with ChatGPT for macOS 26.1209.41427 and its `unified-computer-use` plugin 26.1120.50957. The runtime paths and permission forms belong to that desktop release and can change independently of the Codex CLI.
@@ -70,9 +61,6 @@ The REPL hook (`Stop` or `Interrupt`) and the native service have separate lifet
 
 The embedded engine checks the tool policy. An inspection or screenshot resolves the app through the plugin's permission form. Without accepted app access, uah discards plugin content and RPC errors, including partial observations. Every permission request checks the enclosing run for cancellation, even on a repeated prompt. A failed capture discards app state and images. Only a screenshot without inspection can retain a diagnostic after the marker. Plain and combined inspections can emit partial trees alongside the diagnostic, so both return a local error. A failed observation RPC closes the connection and asks for a new run, even if it failed before consent. Separate diagnostics distinguish a decline, a withdrawn permission prompt and an error without a verified approval form. Only a successful observation establishes the target for subsequent input. A successful clear or compaction requires another inspection or screenshot. It resets the diff baseline without revoking app grants. An app list, tree or screenshot still in flight at reset is discarded before it can enter the new context. A reset or the end of the plugin request withdraws any unanswered approval so a late answer cannot create a grant. uah checks for that reset after approval, before each write and when answering plugin permission requests, so it stops the remaining writes of a long passage. Before sending any input, `computer.go` asks the session using the observed bundle ID. It checks the plugin's form against that decision without prompting twice. uah remembers grants and answers each plugin request for one action so hooks and revocation keep working. Enabling Computer Use permits discovery. Only app IDs, names and running status are returned; usage counts and timestamps are omitted. Before hooks run, the engine saves the current desktop generation in the job plan. A reset during a hook or while the job waits for dispatch stops it before consent or launch. The generation belongs to one run. On resume the engine fails interrupted desktop jobs without dispatching them. The connection reports dispatch only after the first successful action write, once even for a long passage. A hook may deny but cannot approve for the user. The connection is outside `Manager`, so `/mcp` and configured servers never see it. Foreground `uah tool` scripts use `ComputerCommand` on the same connection. The engine authorizes a foreground command before starting it, separately from application grants. App prompts identify the command as the recipient for scripted calls and the model for direct calls. A generation change hides the tool from that command and blocks it before hooks and again before dispatch. Input and incremental trees require the last app observation to be from the same caller. Listing apps does not replace that observation. A reset invalidates the command's generation. The bridge returns text and image counts. `ScriptedComputerDefinition` omits screenshot-only calls, which require the direct tool. `TestComputerProtocol` uses an in-memory server, and `TestEmbedded_ComputerUseConsent` checks the session path against an in-memory app permission form.
 
-<!-- /memoria:section -->
-
-<!-- memoria:section id="resources" files="resources.go prompts.go mention.go" -->
 ## Resources and prompts
 
 Resources reach the model through Codex's tools: `ListResources`, `ListResourceTemplates`, and `ReadResource` return what `list_mcp_resources`, `list_mcp_resource_templates`, and `read_mcp_resource` print, as JSON with each entry's `server` beside the server's fields. With a server, one page from a cursor; without one, every ready server that offers resources, all pages, a failing one logged and left out. A request goes through `request` and `send`, so it waits for a restart and retries like a tool call, within `tool_timeout_sec`. The model and the bridge can read or list only the servers in that run's ready set. A user who submits `@server:uri` while the session is opening waits for that server even if background startup has yet to begin.
@@ -80,9 +68,7 @@ Resources reach the model through Codex's tools: `ListResources`, `ListResourceT
 Resources reach the user as Claude Code's mentions: `Resources` lists them for the composer's "@" menu, `Mentions` matches the longest configured server name before the URI in `@server:uri` (including names with a slash or colon), and `ResourceBlock` turns a read resource into a `<resource server uri mimeType>` block, calling `Attach` for an image so the message carries it. `SubmissionText` keeps the words before the first resource block or resource link for startup and skill selection. `PathText` also masks each recognized resource mention for directory discovery. It preserves byte counts for replay and leaves ordinary file references such as `@api/main.go:12` intact. On reopening, the first attachment header can identify a server no longer configured. Later headers might be part of a resource body, so discovery ignores them. This includes prompts that start with a resource and assistant-prefixed messages. It preserves trailing newlines in the preceding message and drops image tags. Prompt links use the same resource marker with quoted name and URI fields. The older standalone `[resource name: URI]` format is also recognized. Markdown links such as `[resource guide](README.md)` stay in the request. Resource bodies can contain their own closing tags, so selection stops at the first marker even when later prompt messages follow. `WithoutResources` takes the blocks off a message again, so a message of resources alone does not reset the auto-reviewer's breaker; the reviewer's trust comes from the user's stamp, which ends where the TUI attached the blocks.
 
 Prompts are Claude Code's slash commands: `Prompts` names each ready server's prompts as tools are named (`mcp__<server>__<prompt>`), `SplitArgs` splits the typed arguments with quotes, `GetPrompt` fills them in order (the last takes the rest; a missing required one is an error with the usage), and `PromptText` turns the result into one user message.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="approvals" files="config.go manager.go approve.go" -->
 ## Approvals
 
 Each tool has Codex's `approval_mode`: its own from `[mcp_servers.<name>.tools.<tool>]`, else `default_tools_approval_mode`, else `auto`. `Tool.NeedsApproval` decides: `approve` never asks, `prompt` always asks, `writes` asks unless the tool is annotated read-only, and `auto` asks unless the annotations say read-only, or both non-destructive and closed-world. The engine asks through the session's approval prompt, which PermissionRequest hooks can answer; headless runs and `approval_policy = "never"` refuse with a reason the model reads. `enabled_tools` and `disabled_tools` decide which tools exist at all.
@@ -92,9 +78,7 @@ The engine looks up and saves approvals by server and raw tool name. A role can 
 The prompt for an MCP call offers "Yes, and don't ask again for this tool" beside yes and no, as Codex's MCP prompt offers "Allow and don't ask me again" (`codex-rs/core/src/mcp_tool_call.rs:1430`). The answer is `approval.ApproveTool`, and the engine calls `Manager.AlwaysAllow`: the tool's mode becomes `approve` in the manager at once, so the rest of the run and later runs stop asking, and `SetApproval` writes `[mcp_servers.<server>.tools.<tool>] approval_mode = "approve"` into the file `Options.ServerFile` names. `internal/app` names the file that configures the server, the trusted project file when it has the server and else the user file, as Codex does (`mcp_tool_call.rs:2345-2375`). When the file cannot be written, the session keeps the approval and the log says why.
 
 From the command line, `uah mcp add <name> --approve` writes `default_tools_approval_mode = "approve"`, and `uah mcp approve <name> [tool] --mode <mode>` sets the default or one tool's mode through `SetApproval`; without `--mode` it prints them.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="auth" files="auth.go login.go callback.go credentials.go server.go" -->
 ## Authorization
 
 An HTTP server authorizes with a bearer token (`bearer_token_env_var` or an `Authorization` header) or with OAuth; a stdio server needs neither.
@@ -110,21 +94,16 @@ When the server requires OAuth, or its token expires without a refresh token, it
 OAuth requests (discovery, registration, the token exchange, and refreshes) follow redirects only within the request's origin too (`oauthClient`), so a 307 or 308 cannot replay a code, refresh token, or client secret to another origin; Codex also refuses cross-origin OAuth discovery redirects. The SDK's other discovery checks, such as refusing private addresses, still apply.
 
 Logins are stored as Codex stores them, under the server's name and a hash of its URL: in the OS keyring (service "uah MCP Credentials", through `github.com/zalando/go-keyring`), or in `~/.uah/mcp-credentials.json` (0600) when `mcp_oauth_credentials_store` is `file`, or `auto` (the default) and the keyring fails. `auto` keeps one copy: a save to either place removes the other's. Each change to the file holds its folder’s lock from the read to the write, so uahs that log in or out at once keep each other’s changes. `AuthStatusOf` reports "Bearer token", "OAuth", "Not logged in", or "Unsupported" without starting the server, with at most 5 s of discovery.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="configuration" files="config.go configfile.go approve.go" -->
 ## Configuration and Codex
 
 `ServerConfig` has Codex's keys and meanings, so a Codex `[mcp_servers]` section copies over; unsupported Codex keys are errors rather than ignored. The keys, defaults, and merge rules are in [the configuration reference](../../docs/configuration.md#6-mcp-servers). Differences from Codex: tool names are at most 64 characters (flat function names instead of namespaces), `auth` accepts only `oauth`, and client ID metadata documents are not offered. A server with another `auth` value (`ErrUnsupportedAuth`) is `failed` with the reason, and the other servers start; `uah mcp list` shows it with the reason, and `uah mcp login` refuses only it. Any other invalid value fails `NewManager`.
 
 `AddServer` and `RemoveServer` edit a configuration file for `uah mcp add` and `remove` without rewriting it, with the editor in [internal/config/tomledit](../config/tomledit/tomledit.go) that the TUI's `/config` also uses: the go-toml parser finds the server's `[mcp_servers.<name>]` tables, those bytes are cut, and a new table is appended. Comments and the other keys stay as they were. The result must parse and validate before it replaces the file atomically with the same permissions; a server written as an inline table is refused. `SetApproval` sets one key the same way, with `tomledit.Set`. All three hold `tomledit.Lock` from the read to the write, so edits that overlap, in other uah processes too, keep each other's changes.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="extending" files="manager.go server.go" -->
 ## Extending
 
 - **Another request to a server.** Use `Manager.request`, which waits for a restart, retries a rejected HTTP session, and marks a 401, and add the engine's side as another `op` of the MCP remote job plan.
 - **A new transport.** `Manager.transport` returns the SDK transport for a configuration; add the case and its keys in `ServerConfig.validateTransport`.
 - **Another credential store.** Implement `CredentialStore` and add a mode to `NewCredentialStore`.
 - **Restarts.** `stopped` decides; `restart` and `restartDelay` hold the policy, and `await` is where calls wait.
-<!-- /memoria:section -->

@@ -1,9 +1,6 @@
-<!-- memoria:section id="overview" files="manager.go tools.go" -->
 # Subagents
 
-<!-- memoria:export id="summary" -->
 Subagents are child sessions that a session's agent starts, messages, waits for, and closes through Codex's v1 multi-agent tools. `internal/agents` implements them behind the `engine.Subagents` seam: the embedded engine offers the tools and runs their calls in the background, and the package owns the tools, the children's lifecycle, approvals and questions through the parent, limits, hooks, and resume.
-<!-- /memoria:export -->
 
 This README describes how the package works for someone changing it. The [task guide](../../docs/guide.md#33-subagents-and-agent-files) describes the feature for users, and [the design record](../../docs/design/subagents.md) keeps the research, the decisions, and the validation findings.
 
@@ -21,9 +18,7 @@ This README describes how the package works for someone changing it. The [task g
 12. [Roles](#roles)
 13. [Markdown agents](#markdown-agents)
 14. [Extending](#extending)
-<!-- /memoria:section -->
 
-<!-- memoria:section id="seam" files="manager.go tools.go" -->
 ## The seam
 
 `engine.Subagents` (in `internal/engine/subagents.go`) is the only contract between the engine and this package. `Manager` implements it:
@@ -35,9 +30,7 @@ This README describes how the package works for someone changing it. The [task g
 - `Interrupt` runs when the user interrupts the parent's run.
 
 The engine knows no tool name, schema, or result, and the session knows children only as sessions with `source: "subagent"` and a `parent` in their sidecar. An engine that also implements `engine.Forker` (the embedded engine) copies a parent's history into a child for `fork_context` and gives every child its tree's prompt cache key (see [Forking](#forking)). One that implements `engine.Scoper` narrows a child's tools and pre-approves its actions as its role says (see [Markdown agents](#markdown-agents)). `app.Setup` builds the manager for the embedded engine, even when subagents are off, and binds it with `Bind` to that engine and to the session options it returns, the ones the root session opens with. `Close` closes every child; the engine calls it when a session on it closes, and the manager stays usable for the engine's next session.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="parity" files="manager.go ops.go" -->
 ## Parity with the root session
 
 A subagent is the root agent in every way except what makes it a child. `childOptions` starts from the options `app.Setup` returned for the root session and opens the child with `session.Open` on the same engine, so the child gets the same instructions and skills, sandbox, rules, approvals policy and auto-review, hooks, MCP servers, compaction, context meter, tool output limits, index, and sidecar. The child takes its provider, workspace and system prompt from the parent’s starting request through `Settings.WithRequest`. At spawn, `AgentParent.Settings` combines the session’s latest model, effort, service tier and adaptive effort with the parent run’s applied permission mode. A pending permission change waits for the next run. The child's sidecar keeps the child's own settings. `TestAgents_SpawnAfterALiveChange` changes all five while the parent's model request waits, and the child spawned after starts with them.
@@ -57,9 +50,7 @@ The only differences:
 11. the session's grants, shared with the parent (`AgentParent.Grants`), not made anew: a directory either makes writable is writable for both, and only the root session keeps them in its sidecar ([session grants](../../docs/configuration.md#32-session-grants)). `TestAgents_ChildSharesTheParentsGrants` pins it: the parent's patch grants a worktree, and the child's sandboxed command writes there.
 
 `TestSetup_SubagentParity` (in `internal/app`), `TestParity_ChildOptions`, and `TestParity_ChildSharesTheParentsSystemPrompt` (the same system prompt in the child's request, the note with its task) pin this: a child's model request has the root's system prompt, model, effort, service tier, and tools, in the same order with the same schemas, and each tool it may not use is refused at the call with its message; its options equal the root's but for the differences above. A capability added to the root session reaches children without a change here.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="lifecycle" files="child.go ops.go status.go cause.go" -->
 ## A child's lifecycle
 
 A child is a `session.Session` on the parent's engine. The engine is wrapped so that closing a child leaves the shared MCP servers running. The manager's lock guards every child's fields.
@@ -72,9 +63,7 @@ A child is a `session.Session` on the parent's engine. The engine is wrapped so 
 A status encodes as Codex's `AgentStatus`: a string (`pending_init`, `running`, `interrupted`, `shutdown`, `not_found`) or `{"completed": message}` and `{"errored": message}`. Every status but `pending_init` and `running` is final. Unlike in Codex, `interrupted` is final, because only the parent's `send_input` starts such a child again.
 
 Interrupting the parent's run calls `Interrupt`, which stops the live runs of the parent's children and their descendants. They stay open as `interrupted`. An interrupt that comes while a `spawn_agent` call is still running ends that call instead: the call fails, and the child it started is closed (`shutdown`), because the parent never received the child's ID. The child already shows as `running` in that time. An interrupt that comes while a message is on its way to an idle child, from `send_input` or the agent view, stops the run that message starts once the send returns (`settle`), since the child's session had no run to stop yet.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="tools" files="tools.go prompt.go ops.go status.go" -->
 ## The tools
 
 The tools are Codex's v1 set (rust-v0.156.1), with its parameters, results, and error messages. `prompt.go` holds the descriptions and schemas, adapted from Codex under the Apache License 2.0.
@@ -98,9 +87,7 @@ The parent receives a child's verified failures, successful reruns of earlier fa
 The descriptions differ from Codex's where the owner's sessions showed parents micromanaging their agents ([the design record](../../docs/design/subagents.md#round-4-leaving-agents-alone)): the guidance after delegating, `send_input`, and `wait_agent` say to do the parent's own part, then wait; that a finished agent's answer comes on its own; and to message a running agent only with new information from the user, an answer to its question, or to stop a clear failure, never for status or to hurry it. Codex's "Call wait_agent very sparingly", "do meaningful non-overlapping work immediately", and "Use interrupt=true to redirect work immediately" are gone.
 
 `items` (structured input) is left out: the runner's inbox takes plain text.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="approvals" files="ask.go" -->
 ## Approvals
 
 A child's session has no user of its own. Its `session.Options.Ask` asks through the parent session's `engine.Options.AskAnytime`, with `agent <nickname>:` before the justification. The child's own run applies the auto-reviewer first when it is on (auto mode, or `approvals_reviewer = "auto_review"`), on the child's own transcript; what is left to the user reaches the parent session and its PermissionRequest hooks.
@@ -108,9 +95,7 @@ A child's session has no user of its own. Its `session.Options.Ask` asks through
 Such a prompt stays open after the parent's run ends, and a child can ask while the parent is idle. It ends when the user answers, when the child is interrupted or closed (each child has a context for its prompts that these cancel), or when the parent session closes. With no one to ask, as in `uah run`, the child is declined with a reason. A role's `approve` list answers first, before the child's auto-reviewer (see [Markdown agents](#markdown-agents)).
 
 With `Config.Questions`, a child's questions (`request_user_input`) take the same path (`questionsFor`, through `AgentParent.AskUser`, the parent run's `engine.Options.AskUserAnytime`), with the asking agent in `QuestionRequest.AgentID` and `AgentPath` instead of a prefix. They stay open as a prompt does and end the same ways. With no one to ask, the child is not offered the tool; a call that finds the parent gone gets `engine.ErrNoUser`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="events" files="child.go stop.go outbox.go" -->
 ## Events and hooks
 
 The manager adds two engine events to the parent session's stream through the parent's `Emit`, which is `engine.Options.Notify`, so they arrive after the parent's run ended too. They go through the parent's outbox (`outbox.go`): deliveries run in order on a short-lived goroutine, so a busy parent holds up only its own updates, never a child's event loop:
@@ -128,9 +113,7 @@ Hooks come from `Config.Hooks`, the session's runner:
 - **SubagentStart** runs when `spawn_agent` has opened a child, before its first message, with the same payload less `last_assistant_message`. It only observes. The spawn waits for it, so it comes before any hook of the child's own. A resumed child does not run it.
 - **Session hooks** (SessionStart, SessionEnd, UserPromptSubmit, and Stop, `hooks.RootOnly`) never run for a child, as in Claude Code. `Bind` gives the runner the manager's parent lookup (`hooks.Runner.SetParents`, the same walk `lineage` uses), and the runner skips these events for any session with a parent.
 - **Tool hooks and PreCompact** run for a child as for the root session: PreToolUse and PreCompact on the engine, PostToolUse in the child's session, which has its own runner (`hooks.Runner.Clone`), and PermissionRequest in the parent session, where the child's approvals go. Their payloads keep the child's `session_id` and add `agent_id` (the same ID) and `parent_session_id`, so a hook can tell a child's call from the root's.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="fork" files="ops.go manager.go record.go" -->
 ## Forking
 
 `spawn_agent` with `fork_context: true` starts the child from a copy of the parent's history, as Codex's v1 tool does. The purpose is the provider's prompt cache: work that needs the current context starts without exploring again, and its first request shares the longest possible prefix with the parent's.
@@ -143,9 +126,7 @@ Hooks come from `Config.Hooks`, the session's runner:
 6. **The same prefix.** The child's system prompt is the parent's, byte for byte (a fork has no role instructions of its own and gets no subagent note), and its tools are the parent's in the same order, as every child's are (see [Parity with the root session](#parity-with-the-root-session)): its agent calls are refused at the depth limit, spawn and resume as Codex refuses them. So that it does not spend its first turn on a refused spawn, its first message, after the copied items, ends with the depth note (`depthNote`, `firstNote`); it goes after the shared prefix, so the cache is kept. A fork reuses the cache only with the parent's model and effort, and the `fork_context` description says so: it tells the model to omit `model` and `reasoning_effort`, and a fork without them gets the parent's, never the role's or `default_subagent_model` and `default_subagent_reasoning_effort` (`childOptions`; only a model the call names is checked against the provider's list). Codex v0.156.1 applies the configured defaults to forks too (`apply_requested_spawn_agent_model_overrides`), which loses the cache it forks for; uah keeps the promise its tool description makes. Every child uses the root session's ID as its prompt cache key (the `prompt_cache_key` field, and the `session-id` header on openai-codex), as Codex keys all agents of a tree by the root session.
 
 `TestFork_DoesNotRunTheParentsWorkAgain` forks a parent that ran a command, applied a patch, and has a command still running, and checks that each ran once. `TestFork_ChildStartsWithTheParentsRequest` and `TestFork_KeepsTheParentsCompaction` check with fakellm that the child's first request has the parent's system prompt, tools, and cache key, and starts with every input item of the parent's request, tool calls and results included, followed by the child's message with the depth note. `TestFork_KeepsTheQuestionTool` offers the root `request_user_input`: the fork and a plain child get the same tools, and the fork's question is refused with Codex's root-only message. `TestFork_InheritsTheParentsSettings` configures subagent defaults: a plain child gets them and a fork the parent's model and effort. `TestFork_HasItsOwnTempDir` forks a read-only parent: the fork's first request keeps the parent's items, then the developer message names the fork's `$TMPDIR`, and the fork writes there in the sandbox.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="watch" files="watch.go" -->
 ## Watching an agent
 
 `Manager` implements `session.AgentWatcher`, and `Session.WatchAgent(ref)` reaches it through the embedded engine's `Subagents()`. A watch finds the parent's child by ID or nickname and returns:
@@ -160,9 +141,7 @@ Hooks come from `Config.Hooks`, the session's runner:
 - `Stop`: the end of the watch.
 
 `TestAgents_WatchClosed` checks that a closed child's watch is closed and brings the run from this process from disk. The TUI's `/agents <name>` view is built on it (see the TUI README).
-<!-- /memoria:section -->
 
-<!-- memoria:section id="review" files="review.go reviewrun.go reviewagent.go" -->
 ## Code reviews
 
 `Manager` also implements `session.Reviewer`, which runs the TUI's `/review` and `uah review` as Codex runs its review thread (`review.go`; the [review design](../../docs/design/review.md) has the research). `ReviewSettings(parent)` gives the reviewer's settings, which the session reports with `ReviewStarted` and passes back in `ReviewRequest.Settings`: the parent's in read only mode, with Codex's review rubric in place of the host prompt, followed by the parent's `<environment_context>` (no default prompt, subagent note, or AGENTS.md), and `Config.ReviewModel` (`review_model`), else the parent's model. The reviewer inherits adaptive effort. `session.SubagentEffort` replaces persistent effort with the model's fallback. `Config.ReviewEffort` then checks the chosen model's loaded catalog entry. If it explicitly excludes the inherited level, uah uses the listed default or first supported level. An unknown model keeps the inherited setting. `Review(ctx, req)` opens a fresh session on the parent's engine with the process's options and those settings, as a child does, but:
@@ -174,17 +153,13 @@ Hooks come from `Config.Hooks`, the session's runner:
 It sends the prompt and follows the session (`reviewrun.go`): the reviewer's tool events, its failed commands' output (`engine.ToolOutput`), and its model responses go to `ReviewRequest.Activity`. The review ends at the reviewer's first answer (`engine.Answered`: a response with a message and no tool call); when a call it started still runs, its run is interrupted, which cancels the call's operation and kills its process group, so no heartbeat or late result wakes it again. `Review` returns that answer with the tokens the runs used (`session.ReviewAnswer`) once the session goes idle. `Session.Review` checks that answer against the Git scope in the prompt. The CLI, TUI and parent handoff mark [incomplete or unverified reviews](../../docs/design/review.md#checking-a-review-ledger-item-172). When ctx ends first, it interrupts the run and waits for it. `Config.ReviewLimits` bound the review: when the time (`review_time_limit`) or the responses' tokens (`review_token_limit`), both off by default, run out before an answer, the run is interrupted, the scope becomes `NoTools`, and one last message asks for the answer with what the reviewer has; that turn lasts at most 3 minutes (or the time limit, when shorter), and `ReviewAnswer.Limit` says which limit it was. It closes the session either way.
 
 While it runs, the reviewer is one of the parent's agents (`reviewagent.go`, the owner's decision; Codex's review thread is out of the main agent's reach): `addReviewer` registers it under the session ID `session.ReviewRequest.ReviewerID` with role `review`, the nickname Reviewer, and a task that says it was started by the user and is to be left alone unless the user asks, and `AgentUpdated` lists it with `Review` set, so the TUI shows it only as the review. Its events reach the child through `awaitReview` (`reviewAgent.observe`), not `watch`. `send_input` goes into its live run (`SendNow`), since the review ends with that run and a message after it would never arrive; a send to it is reserved under the lock before its interrupt, and an idle session with a message on its way is not the review's end (`reviewAgent.end`; when the reservation ends, `released` wakes the review to decide again once the events already sent are read), so the reviewer's answer to it is the review's; once the review decides to end, `send_input` says the reviewer is closed. Only `endReviewer` gives it a final status: an interrupted run or a limit's stop leaves it running. `wait_agent` returns the review's answer (`endReviewer` gives the child its final status and closes it), and `close_agent` stops the review (`stopReviewer`), which ends as interrupted (`ReviewAnswer.Interrupted`). It takes no place in the limit, sends no `<subagent_notification>` (the review's hand-over does), runs no SubagentStop hook, and `Interrupt(parent)` leaves it to the session, which stops its review itself. `send_input` and `close_agent` say in their descriptions that a review's agent is the user's. `resume_agent` refuses a reviewer whose review is not running here (`errReviewer`: its sidecar says `review`, or this process started it). Its sidecar names the parent, so `uah sessions` lists it under the parent. `TestReview_ReadOnlySubagent` checks the request (the rubric and the environment context, the model, the two tools), a write that fails in the read-only sandbox, a declined escalation, the reviewer's tool events, failed command output, and model responses reaching `ReviewActivity`, and the findings reaching the parent's next request; `TestReview_NoWebSearch` that the reviewer's requests have no web search tool and no recorded search while the parent's have both; `TestReview_Usage` that `ReviewStarted` names the reviewer's model and effort and that the review's tokens reach `ReviewFinished`, `uah sessions`, and the loaded run; `TestReview_InstructionFilesLeftOut` that the reviewer's prepared context names the instruction files as left out of its system prompt, while the parent's says they are in it. `reviewlimits_test.go` covers ledger item 139: `TestReview_EndsAtTheFirstAnswer` (an answer while a command runs: the command is killed and no third request goes out), `TestReview_TimeLimit`, `TestReview_TimeLimitWithoutAnswer`, and `TestReview_TokenLimit` (one last request without tools, then the end), `TestReview_CommandTimeout`, `TestReview_StopsItsOwnCommand` and `TestReview_CannotStopOthers` (in the read-only sandbox), `TestReview_TheReviewerIsAnAgent` (`send_input` reaches the reviewer's run, its answer is the review's, `wait_agent` returns it, its `AgentUpdated` has `Review`), `TestReview_CloseAgentStopsTheReview`, `TestReview_ResumeAFinishedReviewer`, `TestAgents_ResumeInUse`, and `TestReview_MainAgentKnows`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="resume" files="record.go ops.go" -->
 ## Persistence and resume
 
 A child is an ordinary session: its runner files, run records, and sidecar (`source: "subagent"`, `parent`) persist, `uah sessions` lists it under its parent, and the resume picker hides it. Its ID is `subagent-<uuid>`: the runner's session store, uagent's session lock, and the run records accept ASCII letters, digits, and dashes. `uah sessions` prints `subagent-` and the first 8 characters of the UUID, a prefix that `uah resume` and `uah sessions show` find. Children from before the prefix have plain UUIDs; their sidecar's `parent` identifies them, as it identifies every child. The manager also writes `sessions/<id>.agent.json` with the nickname, the role, the spawn call's ID, message, model, and effort, and whether the child was forked.
 
 The manager knows only the children of the current process. `resume_agent(id)` reopens a closed child, or a child of an earlier process, when its sidecar names the calling session as its parent, is not a `/review`'s reviewer (one that runs is already an agent; one that ended is not resumed), and no run holds the session (`session.InUse`, uagent's session lock): a busy session is refused before anything is registered or opened, since its run would fail to start and a message sent to it would never arrive. The child keeps its history, nickname, and role, and reports `pending_init` until it gets a message. Its settings are the ones its sidecar saved (`restore`): the model (when it is on the parent's provider), effort, fast mode (when the engine serves it), and adaptive effort it last used, as a resumed root session gets its own, not the parent's settings now and not the role's or the defaults again. Its permission mode is the parent's now, as Codex gives a resumed agent its parent turn's approval policy and sandbox: the parent's user decides what a child may do, and a child's sidecar would otherwise bring back a mode looser than the parent's. A child whose sidecar has no settings (from before uah saved them) starts as a new child does. `TestAgents_ResumeKeepsTheChildsSettings` changes the parent's model, effort, fast mode, and mode before resuming a plain child and a fork. `send_input` and `close_agent` to such a child say to resume it first; `wait_agent` reports it as `not_found`, as Codex does. A call that had started before a restart fails instead of running twice.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="limits" files="manager.go ops.go stall.go" -->
 ## Limits
 
 - **Concurrency.** `MaxThreads` (`max_concurrent_threads_per_session`, default 6, above Codex's 4, which parallel work ran out of) counts the open children in the whole tree under the root session, checked under the lock so parallel spawns keep it. Finished children count until closed, as in Codex. `SetMaxThreads` changes the limit while the manager runs, for spawns and resumes from then on (`/config`'s "Open subagents" row, through `Session.SetAgentLimit`); open agents stay. `TestAgents_LimitChangesLive` checks it.
@@ -194,9 +169,7 @@ The manager knows only the children of the current process. `resume_agent(id)` r
 
   After six seconds of shutdown the parent gets an error that warns the tool facts may be incomplete. The manager ignores late evidence for that generation. A send while the child is still stopping returns a retryable error. Closing the child cancels the deadline and releases blocked sends. `TestAgents_StalledChildToolFacts` holds an actual failure during shutdown and covers waits, notifications, timeout, reuse and close.
 - **Depth.** Subagents never start subagents: `MaxDepth` is at most 1, a rule rather than a setting. `New` clamps a higher value, and `app.Setup` does too, with a notice, for `[agents] max_depth` above 1. It is compared with a session's depth, which comes from the live children and then the sidecars, so a resumed child keeps its depth. A child keeps the tools, for its parent's prompt cache, and its calls are refused at the limit (`Manager.Call`, `atLimit`): a spawn or resume with Codex's message, `Agent depth limit reached. Solve the task yourself.`, and the others with `errNoAgents`, since the child has no agents to message, wait for, or close. `MaxDepth` 0 offers no tools; `app.Setup` uses it when `[agents] enabled = false`, and past calls still get an answer. `TestDepth_ChildrenNeverSpawn` pins both with `MaxDepth` 5.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="roles" files="roles.go models.go markdown.go" -->
 ## Roles
 
 Agent types are Codex role files and Markdown agent files, loaded by `LoadRoles` from `~/.uah/agents` and a trusted workspace's `.uah/agents` (recursive `*.toml` and `*.md`). A later directory replaces a role of the same name; within one directory, a Markdown file replaces a TOML file of the same name, with a warning. The subset read from TOML is `name`, `description`, `nickname_candidates`, `model`, `model_reasoning_effort`, `service_tier`, `developer_instructions`, and uah's `tools` and `approve`, with Codex's validation. `tools` and `service_tier` take the forms a Markdown file's do (the `nameList` and `tierValue` types in `markdown.go`). Other keys produce a warning, and a malformed file is skipped with one. The `spawn_agent` description lists the roles of both formats alike.
@@ -204,9 +177,7 @@ Agent types are Codex role files and Markdown agent files, loaded by `LoadRoles`
 A child inherits Ultrafast only when it keeps the parent model; a different model starts without Ultrafast.
 
 `service_tier` is Codex's key: `"priority"` (or its legacy name `"fast"`) runs the role's agents with priority processing when the provider offers it, `"default"` runs them without it, and an absent key follows the parent. A bool works as `fast` does: `true` is `"priority"`, `false` is `"default"`. `"flex"`, which no provider of uah's serves, is ignored with a warning. Codex rust-v0.156.1 reads the key into the role's config layer but then sets every child's tier to the root's (`apply_spawn_agent_service_tier`); uah applies the role's tier, so a role can turn fast mode on for its agents alone.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="markdown" files="markdown.go toolnames.go manager.go" -->
 ## Markdown agents
 
 A Markdown agent file is Claude Code's subagent format: YAML front matter between `---` lines, then the agent's instructions (`markdown.go`, parsed with `go.yaml.in/yaml/v3`). Claude Code's `.claude/agents/*.md` files load unchanged; keys uah does not use (`color`, `permissionMode`, `hooks`, and others) produce a warning.
@@ -250,12 +221,9 @@ Review only; do not edit files. List each finding with its file and line.
 - MCP tools: the MCP gate treats a pre-approved tool as `approval_mode = "approve"`, the mode "always allow this tool" sets.
 
 `TestScope_Tools`, `TestScope_PreApproval`, and `TestScope_PreApprovalKeepsReadOnly` check these end to end with fakellm and the sandbox; `TestLoadRoles_Markdown` and `TestLoadRoles_MarkdownBesideTOML` check the loading.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="extending" files="tools.go prompt.go roles.go" -->
 ## Extending
 
 - **A tool.** Add an entry to `tools` in `tools.go` with its name, description, JSON Schema, and run function, and its text to `prompt.go`. The engine offers and runs it with no change. Keep a removed tool's name in `ToolNames`, as `wait` is kept, so sessions with past calls resume.
 - **A tool set, such as Codex's v2.** Choose the set in `definitions` and `Call` by configuration; the seam and the engine stay the same.
 - **A role key.** Add the field to `Role` with its TOML name and to `front` (and `frontKeys`) with its Markdown name, apply it in `childOptions` or `Manager.scope`, and document it in the configuration reference. `LoadRoles` warns about any key either format does not decode.
-<!-- /memoria:section -->

@@ -1,4 +1,3 @@
-<!-- memoria:section id="overview" files="cmd/uah/main.go cmd/uah/tool.go cmd/uah/hooks.go cmd/uah/stats*.go cmd/uah/stream*.go internal/app/persistent.go internal/contextusage/*.go go.mod .github/workflows/memoria.yml .github/memoria-workflows/memoria.yml.json" -->
 # uah
 
 <p align="center">
@@ -50,11 +49,9 @@ Contents:
 - **[Headless](docs/guide.md#6-headless-uah-exec):** `uah exec` supports JSONL progress, `--goal` for a single final answer across continuations, `--subagents on|off`, `-o` for the answer file, `--ephemeral`, and a tool policy (`--tools`, `--deny-tools`); [`uah review`](docs/guide.md#37-diff-and-review) runs `/review`'s read-only reviewer, with your instructions for any target, and saves the findings under **Reviews** in `uah resume`. Scripts can continue with `uah exec -s`. Use `--strict` to flag incomplete or unverified answers in CI.
 - **[Program status](docs/guide.md#57-status-for-the-terminal):** the TUI reports idle, working, blocked on an approval, a question, or a login, done, or failed, and each subagent's, as OSC 7501, for a terminal or a tool hosting it to show in a tab or a session list.
 - **[Usage](docs/guide.md#23-plan-usage):** the ChatGPT plan's rate limits in the footer and `uah usage`, how much of each session's input the prompt cache served, and [`uah stats`](docs/guide.md#58-token-statistics): every session's tokens by day, week, month, model, workspace, or source.
-<!-- /memoria:section -->
 
 ---
 
-<!-- memoria:section id="usage" files="cmd/uah/main.go cmd/uah/flags.go cmd/uah/exec.go cmd/uah/run.go cmd/uah/exit.go cmd/uah/print.go cmd/uah/tui*.go cmd/uah/models.go cmd/uah/resume.go cmd/uah/review*.go cmd/uah/sessions*.go cmd/uah/usage*.go cmd/uah/mcp*.go cmd/uah/prompts.go cmd/uah/completion.go cmd/uah/doctor.go internal/app/doctor*.go internal/app/mcpcli.go internal/app/planusage.go internal/app/resumed.go internal/app/sessionid.go internal/app/usershell.go internal/usershell/*.go internal/images/** internal/history/*.go internal/gitdiff/*.go internal/codereview/*.go" -->
 ## Where to start
 
 - **Trying uah for the first time:** [Get started](#get-started), then the [keys](#keys).
@@ -160,11 +157,9 @@ uah reads what you already have, so a setup from Codex or Claude Code mostly car
 | `--dangerously-bypass-approvals-and-sandbox` | Accepted, as uah's `--yolo` |
 
 uah keeps everything of its own in `~/.uah`, not `~/.codex`; the [configuration](#configuration) section has the files and their order.
-<!-- /memoria:section -->
 
 ---
 
-<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go internal/app/context.go internal/shellenv/*.go internal/systemskills/**" -->
 ## Context preparation
 
 Every new session, a subagent's included, starts with one message of facts the model would otherwise learn by failing: which shell runs its commands and which constructs break there (fish, zsh, macOS's bash 3.2, BSD flags), what the sandbox lets it write and where its private `$TMPDIR` is, the git branch and status, which AGENTS.md and CLAUDE.md files are already loaded, and how to size command output. In the agent benchmark, v1.8.0 took 13% less wall time and ran 39% fewer failed commands than v1.7.5, which had no such message.
@@ -189,11 +184,9 @@ $ uah context --show     # the message a new session gets
 ```
 
 The [context preparation guide](docs/context-preparation.md) explains the module format, where modules come from, the library, security, recipes, and troubleshooting. Ask the agent too: the built-in `uah-customization` skill describes the system.
-<!-- /memoria:section -->
 
 ---
 
-<!-- memoria:section id="configuration" files=".uah/config.toml cmd/uah/flags.go cmd/uah/config*.go cmd/uah/newsettings.go internal/config/** internal/home/** internal/toolpolicy/*.go internal/app/resolve.go internal/app/setup.go internal/app/catalog_defaults.go internal/app/defaultmodel.go internal/app/explain*.go internal/app/configedit.go internal/app/agents.go internal/app/approvals.go internal/app/compaction.go internal/app/mcp.go internal/app/mode.go internal/app/models.go internal/app/review.go internal/app/stateignore.go internal/app/verbosity.go internal/app/websearch.go" -->
 ## Configuration
 
 Everything uah reads and writes lives in `~/.uah`, as Codex keeps `~/.codex`: the configuration, command rules, `AGENTS.md`, agents, prompts, skills, hook trust, MCP credentials, sessions, run records, the session index, prompt history, pasted images, the model cache, and logs. `UAH_HOME` names another home; `--config` (`UAH_CONFIG`) and `--state-dir` (`UAH_STATE_DIR`) move just the user file or the state.
@@ -257,11 +250,9 @@ trusted = true   # apply this workspace's .uah/config.toml
 After an update, the first TUI session names each setting the update added, once, and `uah config update` adds those your user file does not set as comments, with examples to uncomment ([new settings](docs/configuration.md#15-new-settings-after-an-update)).
 
 This repository's own [.uah/config.toml](.uah/config.toml) is a working project file: its `[approvals] forbid` rules keep the agent from `rm -rf /`, force pushes, and `git reset --hard`.
-<!-- /memoria:section -->
 
 ---
 
-<!-- memoria:section id="development" files="AGENTS.md CONTRIBUTING.md .golangci.yml .github/** !.github/workflows/memoria.yml !.github/memoria-workflows/** scripts/* testing/** cmd/uah/compaction*.go" -->
 ## Development
 
 See [Contributing](CONTRIBUTING.md) to report a bug, suggest an idea or open a pull request. Drafts are welcome. For a PR ready for review, fill in **Change** and **Checks** in the [template](.github/pull_request_template.md).
@@ -272,14 +263,12 @@ The runner and the uagent supervisor share one [uah-core](https://github.com/vik
 
 Tests need no model or tokens: the engine runs against `testing/fakellm`, a scripted Responses API, and session and TUI tests also run on the supervisor's fake runner (`uah-core/run/testing/fakerunner`) through `harnesstest.RunnerEngine`, a test-only engine. One test drives the real `uah-core-runner` and the embedded engine with the same script and requires the same events; `go test -short` skips it. Tests never read your `~/.uah` or `~/.codex`: each package that could runs through `harnesstest.IsolatedMain`, which gives it a temporary `UAH_HOME`, `HOME`, and `CODEX_HOME`. The runners and the test MCP server (`testing/mcpserver`) are built once per test binary into one temporary directory, which `harnesstest.Main`, called by `IsolatedMain`, removes when the tests end; a package that builds them calls one of the two from `TestMain`, or its tests fail. Tests that need real repositories make them with `harnesstest.Git`, which reads no user or system git configuration.
 
-<!-- memoria:export id="development-commands" -->
 ```sh
 go run ./cmd/uah --version   # build and run
 go test -race ./...          # unit and end-to-end tests
 go test -race -short ./...   # the same without the slow ones (backoff waits, built runners, the bench dry run)
 scripts/lint                 # lint for Linux and macOS with CI's golangci-lint version
 ```
-<!-- /memoria:export -->
 
 Start with the [release checklist](docs/releasing.md#release-checklist). Before building, [scripts/release-check.sh](scripts/release-check.sh) checks the local candidate and extracts the public notes with `--notes`. For a minor version, [refresh the title image](docs/releasing.md#write-the-notes-and-refresh-the-title) from [title.html](docs/assets/title.html).
 
@@ -289,17 +278,13 @@ After the archives are published, follow [Release uah on Homebrew and AUR](docs/
 
 CI runs the race tests with `-short` and the Markdown renderer's benchmarks once (so they keep running; its tests hold the bounds) in one job, the tests that `-short` skips in a second job beside it, with the tests that skip under the race detector (the performance ceilings, the Markdown renderer's every-prefix tests) run without it, and the linter, on pull requests and on pushes to `main`; `go test` compiles every package, so there is no build step. The test job installs bubblewrap and fish, so the Linux sandbox's tests and the fish snapshot's run there; Ubuntu's fish 3.7 is older than the snapshot needs, so there they check that fish reads its configuration. The dedicated agentbench workflow validates all tasks, including slow fixtures, when `tools/agentbench` changes and nightly. It reuses compiled Go packages and reruns the checks. The linter fails on a function above 20 cyclomatic complexity, a backstop for the rule of about 15. Design records, the task guides, the architecture rules, and the writing rules are in [docs](docs/README.md):
 
-<!-- memoria:import src="docs/README.md#summary" -->
 The task guides cover using and configuring uah. The project model connects design decisions to package contracts, tests and measured results. The ledger on main records open work.
-<!-- /memoria:import -->
 
 [`bench/tui`](bench/tui/README.md) is a separate Go module with the benchmark behind first choosing Bubble Tea v2, which uah has since replaced with its own terminal layer ([TUI design](docs/design/tui.md#framework-revised-our-own-terminal-layer)). `go test -run '^$' -bench Markdown -benchmem ./internal/tui/render` measures the Markdown renderer. `uah compaction eval [session file or directory]`, a hidden command, compares the compaction strategies on recorded sessions and prints tables of numbers only; its tests hold the strategies to their bounds on a synthetic session ([internal/compaction](internal/compaction/README.md#measuring-compaction)). `uah compaction probe <plan.json>`, also hidden, asks a model questions after each compaction and has a judge score the answers, with real calls on the compaction lab's session copies; `--v1` checks offline that each probe sends the expected request ([probes](internal/compaction/README.md#probes-with-real-calls)).
 
 [`tools`](tools/README.md) lists every harness that measures uah, with how to run each and where its results go. For performance changes, [compare the base and candidate](tools/perf/README.md#run-it) on the same workload.
 
-<!-- memoria:import src="tools/README.md#summary" -->
 Use the performance harness to measure local costs and the agent benchmark to compare answers on coding tasks. The maintenance guides cover changes to models, API bindings and packages.
-<!-- /memoria:import -->
 
 ### Code map
 
@@ -326,14 +311,11 @@ Each part of uah is documented next to its code:
 | [Compaction](internal/compaction/README.md) | Compaction, the state ledger, and its evaluation |
 | [Model catalog](internal/models/README.md) | Which models a login can use, and the model profiles: how each model family counts tokens and which history edits it accepts |
 | [Plan usage](internal/usage/README.md) | The ChatGPT plan's rate limits |
-<!-- /memoria:section -->
 
 ---
 
-<!-- memoria:section id="credits" files="LICENSE NOTICE THIRD_PARTY_NOTICES.md internal/codereview/prompts/* internal/cmdparse/*.go" -->
 ## License and acknowledgements
 
 uah is licensed under the [Apache License, Version 2.0](LICENSE).
 
 uah owes its shape to [OpenAI Codex](https://github.com/openai/codex). Its configuration format, sandbox profiles, approval rules, auto-review, compaction, `apply_patch`, MCP handling, subagent tools, `/review`, and how tool calls are classified follow Codex closely, and some of its code and prompts are adapted from Codex's (Apache License 2.0, Copyright 2025 OpenAI), with the shell word splitting Codex uses adapted from [rust-shlex](https://github.com/comex/rust-shlex) (MIT or Apache License 2.0). [uah-core](https://github.com/viktordanov/uah-core) includes the [uagent](https://github.com/viktordanov/uagent) supervisor (Apache License 2.0). Its agent loop started from [unreal-agent](https://github.com/unreallabsai/unreal-agent) (MIT License, Copyright 2026 Unreal Labs) and has gone its own way since. A few uah files are adapted from unreal-agent. Uah also borrows ideas from [Claude Code](https://code.claude.com) (hooks, `/context`, Markdown agents, permission modes). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists every adapted file and its license, and the one open-source project the agent benchmark carries as a task's repository ([smithy-go](https://github.com/aws/smithy-go), Apache License 2.0).
-<!-- /memoria:section -->

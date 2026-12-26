@@ -1,9 +1,6 @@
-<!-- memoria:section id="overview" files="main.go perf/env.go" -->
 # Performance harness
 
-<!-- memoria:export id="summary" -->
 `go run ./tools/perf` measures what uah costs outside the model: loading a session, the TUI's first frame and scrolling, an active turn, subagents and forks, the idle TUI, and leaks, on synthetic sessions of 100 to 10,000 records or on copies of real ones, against a scripted fake model. It prints a table, saves JSON, and compares a run with a baseline.
-<!-- /memoria:export -->
 
 The harness drives uah's real stack: `app.Setup` and `session.Open` as `uah` resumes a session, the embedded engine with its sandbox, and the TUI on `term`'s real loop and renderer, headless. The model is [`testing/fakellm`](../../testing/fakellm/fakellm.go), so no run needs a network, a login, or tokens. Every scenario runs in its own scratch home, and the process environment points `HOME`, `UAH_HOME`, `CODEX_HOME`, and the XDG directories there and clears the variables that change what uah does (`home.Variables`: the provider, model, endpoint, key, sandbox, approval policy, and the rest), so the harness never reads `~/.uah`, `~/.codex`, the user's configuration, or settings exported in the shell.
 
@@ -16,9 +13,7 @@ The harness drives uah's real stack: `app.Setup` and `session.Open` as `uah` res
 7. [The test](#the-test)
 
 It is a command under `tools/` rather than a hidden `uah` subcommand, as `uah compaction eval` is, because it needs nothing of the user's: the fake model and the fixture builder are test code, and `go run` keeps them out of the shipped binary.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="usage" files="main.go perf/run.go perf/report.go perf/compare.go perf/instances_internal_test.go perf/runtime_internal_test.go" -->
 ## Run it
 
 Run every command from the repository root.
@@ -114,9 +109,7 @@ For example, run the same check at three worker counts on a quiet machine.
 For a useful comparison, try 16 small histories, eight medium and four large. Start smaller on a busy machine. Large groups can require several GiB of temporary disk and RAM, especially when the fake model reconstructs WebSocket history. Check available file descriptors before running 64 workers. Use the per-group JSON lines to check the spread before interpreting the medians. A digest mismatch fails the test. Inspect the input or compression change before comparing performance.
 
 If idle memory moved, run `memory` with `-memprofile` to find retained objects. If the peak moved, compare `load` and `turn` allocations. Keep the matching inputs, evidence and any tradeoff with the ledger item. Drop changes whose effect disappears on repeat or costs more elsewhere than they save.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="scenarios" files="perf/scenarios.go perf/memory.go perf/tui.go perf/workload.go" -->
 ## Scenarios
 
 Each scenario builds its session in a fresh scratch home, measures one block, and cleans up. Scenarios marked "per size" run on each size of `-sizes` and on each copied real session; the others run on the small fixture. The TUI scenarios run the TUI with `[tui] file_links = "peek"`, uah's default, so paths are drawn as links and the agent's messages are looked up for them.
@@ -139,9 +132,7 @@ The workload turn ([workload.go](perf/workload.go)) is what one user turn of a c
 The TUI uses the same indexed `store.Recent` reader as the CLI. It starts with 32 runs and requests earlier events when scrolling reaches the loaded edge. The separate `load` scenario still measures a full replay so that cost remains visible.
 
 The TUI runs at 120×40 in true color. Its input never comes; the harness sends keys as messages, and a probe around the model counts each Update and times each View. The terminal counts the bytes and writes the renderer sends and drops them.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="metrics" files="perf/metrics.go perf/sys_darwin.go perf/sys_linux.go perf/sys_other.go perf/report.go" -->
 ## What a sample measures
 
 Every scenario reports the same columns for its block:
@@ -161,9 +152,7 @@ Every scenario reports the same columns for its block:
 `session_syncs` (the `turn` and `load` scenarios) counts the engine's syncs of session files in the block, from `embedded.SessionSyncs`; the engine syncs a group of records at once ([state.md](../../docs/design/state.md)), so it is lower than `records_appended`. Other `fsync` calls, such as the run record's, are not counted.
 
 The fake model runs in the same process. Scenarios without subagents set `fakellm.Server.Light`. It counts plain HTTP request bytes as they arrive and discards them without buffering the body. It still validates compressed bodies. The WebSocket server reads each complete message and reconstructs continued input. The subagent scenarios parse requests to route children. `server_ms` includes server work. Keep the same server revision on both sides when comparing CPU, heap or allocation totals.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="fixtures" files="perf/fixture.go perf/workload.go" -->
 ## How fixtures are built
 
 A session of 10,000 records cannot be made by running turns: every model request carries the whole history, so it would take minutes. The harness records two real turns once per run, a seed and the workload turn, on the real stack, and a fixture repeats the workload turn's records:
@@ -182,17 +171,13 @@ A session of 10,000 records cannot be made by running turns: every model request
 One workload turn writes 51 records, and the seed 5. What uah reads back is what it wrote; only the IDs, times, and paths differ.
 
 A size is a number of records, so a fixture holds as many workload turns as fit: when a turn's records change, so does the history of each size. A turn wrote 75 records until a shell command wrote two awaiting records instead of eight (ledger item 85), so since then small holds two turns, not one, and medium and large about 1.45 times as many. What grows with the history grew with them, with no change in cost per turn: the fork's copy (`disk_written_mb`, `state_growth_mb`), the peak heap of a spawn or fork, the allocations of the small subagent scenarios, and `index_ms`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="real" files="perf/real.go" -->
 ## Real sessions
 
 `-real <uah home>` adds the largest sessions of that home (`-real-sessions`, default 3) to the per-size scenarios `load`, `tui`, and `turn`, as `real-1`, `real-2`, and so on. Each is copied into the scratch home: its session file, sidecar, operation outputs (not the commands' `$TMPDIR`, `operations/<id>/tmp`), and run records, with the home's path rewritten. The harness never writes to that home and reads nothing else from it: no configuration, credentials, or index.
 
 A session with an operation that never finished is skipped: resuming it would carry the operation on, and its recorded paths can point outside the copy. The turn on a real session answers with text only, since its workspace is not here. A recorded `SkillUse` call needs its tool to restore, so the scratch workspace has one stub skill.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="baseline" files="baseline.json" -->
 ## Baseline
 
 [baseline.json](baseline.json) is the report of `go run ./tools/perf -count 3` at 1eaf7e6 (lane tuicore on main after 1.8.5: the TUI on uah's own terminal layer, `internal/tui/term`, instead of Bubble Tea), the medians of three runs on an Apple M4 Max (14 cores), macOS 27.2, Go 1.27.1, in the workspace-write sandbox. Keep it as a historical reference. [Collect a fresh baseline](#run-it) on the revision you are changing.
@@ -233,7 +218,6 @@ Against 1eafd1f, the baseline before 1eaf6a4 (with the fork rows after ledger it
 - `turn` goroutines and connections left are now -1 and 0 (2 and 1 before): the scenario counted them with its session still open, so they were the session's own goroutines and its model connection. It closes the session first now, as `leak` does. `tui-turn` keeps its TUI open for `idle/tui`, so it still counts the open session's.
 
 `child_cpu_ms` of `tui-turn/small` (the sandboxed commands' CPU time) moves between 130 and 210 ms from run to run of one commit, so a change from the 107 before is noise. Before 1eafd1f, on 1eaf678: load/large first request 3,308 ms, turn/large 4,050 ms with 5.9 GB allocated, fork/large first child request 23,293 ms, and two goroutines and one connection left per closed session. A fork took 33 s on the large fixture before item 84: the child ran the parent's shell operations again.
-<!-- /memoria:section -->
 
 ## The test
 

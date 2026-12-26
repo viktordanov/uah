@@ -1,20 +1,15 @@
-<!-- memoria:section id="overview" files="review.go defaults.go" -->
 # Auto-review
 
 The auto-reviewer is Codex's "auto-review" (guardian): a model judges an action that needs approval before anyone is asked, and may run read-only commands first. Each session keeps one review conversation, and each review appends only what the session did since the last one. It fails closed, and a circuit breaker hands the choice back to the user after repeated denials.
 
-<!-- memoria:export id="summary" -->
 Before a user is asked to approve an action, the auto-reviewer judges it with Codex's review policy, from the user's messages and answers (trusted, only by the stamp uah stores with them) and the other user-role messages as `context`, the tool calls and their results without output (untrusted, each kept on one line with its line breaks and tool name escaped, so none can pass for a user's line), and may run read-only commands in the read-only sandbox first. A session's reviews continue one conversation, each sending only what is new since the last; the reviewer allows or denies with a reason, denies when the review fails, and leaves the choice to the user after three denials in a row.
-<!-- /memoria:export -->
 
 1. [How a review runs](#how-a-review-runs)
 2. [The review conversation](#the-review-conversation)
 3. [Tests](#tests)
 
 The prompts in `prompts/` are Codex's (rust-v0.156.1, `codex-rs/prompts/templates/guardian`, Apache-2.0), trimmed of what uah's reviewer cannot do (MCP and browser rules). `[review] policy_file` replaces the policy (`prompts/policy.md`) with a file's text, as Codex's `[auto_review] policy` replaces it inline (`codex-rs/config/src/config_toml.rs:560-565`); the framing and the output contract stay, because `Parse` depends on them. `uah prompts init` writes the default policy to `~/.uah/prompts/review.md` as a starting point, and `DefaultPolicy` returns it. The package has no engine wiring; `internal/engine/embedded/autoreview.go` puts it in front of the user, as described in [the permission pipeline](../approval/README.md), keeps each session's transcript and conversation, and `reviewcmd.go` runs the reviewer's commands. The research and cost figures are in the [sandbox plan](../../docs/design/sandbox.md#auto-review-as-researched).
-<!-- /memoria:section -->
 
-<!-- memoria:section id="review" files="review.go prompt.go transcript.go conversation.go tools.go verdict.go breaker.go defaults.go prompts/policy.md prompts/policy_template.md prompts/output_contract.md prompts/investigation.md prompts/investigation_tools.md prompts/restrictions_tools.md" -->
 ## How a review runs
 
 1. The session's `Transcript` is one list in order, numbered as Codex numbers its guardian transcript, and is what the main agent last saw (the engine builds it from each turn request as sent): `user` entries (the user's messages, and the answers to the agent's questions in the user's own words), `context` entries (`EntryContext`: user-role messages the user did not write, such as summaries, notes and reports, which the prompt calls untrusted evidence), tool calls, and each call's short result (`exit 1`), without output. Context entries count toward the tool budget, not the messages'. A `goal` entry (`EntryGoal`: the thread goal's objective as uah last restated it to the agent) is untrusted too, but bounded as a user message is and kept outside both budgets; only the newest is shown, since it supersedes the ones before, and the transcript keeps it apart (`Goal`, `GoalAt`) once it falls out of `Entries`, as it keeps `First`; a delta shows it, and `First` too, when it fell out before it was sent.
@@ -52,7 +47,6 @@ The command and its justification remain untrusted evidence. Each desktop script
 - **One at a time, forks for the rest.** A review that finds the conversation free takes it, continues it, and on success makes its result the new checkpoint. A review that starts while another holds it continues a copy of the last checkpoint and is dropped when it ends, as Codex runs a busy trunk's reviews in ephemeral forks of the committed trunk. So the parallel approvals of one response (`internal/engine/embedded/prefetch.go`) neither wait for each other nor change what the next review continues, and their requests still share the checkpoint's prefix in the prompt cache.
 - **Starting anew.** A failed review ends the conversation, as Codex discards a reviewer that did not finish; so does another model, effort, or instructions (a policy file, or commands that became available or not), Codex's reuse key; and so does a request that reached `MaxConversationTokens` (100,000 input tokens), where Codex compacts its reviewer. So does a transcript with another `Base`, or one that ends before the reviewed part: it is no longer the reviewed one with entries added, as after a `/clear`, a compaction or a rewind, so the reviewer keeps nothing the agent lost. The next review sends the whole transcript again.
 - **No conversation.** A `Request` without a `Conversation` starts anew each time, as before.
-<!-- /memoria:section -->
 
 ## Tests
 

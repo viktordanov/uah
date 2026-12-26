@@ -1,11 +1,8 @@
-<!-- memoria:section id="overview" files="sandbox.go shell.go" -->
 # Sandbox
 
 The sandbox package runs shell commands inside the operating system's sandbox, as Codex does: Seatbelt (`/usr/bin/sandbox-exec`) on macOS and bubblewrap (`bwrap`, which must be installed) on Linux. It decides what a command may write and whether it has network; it does not decide whether a command runs at all, which is [the approver's job](../approval/README.md).
 
-<!-- memoria:export id="summary" -->
 Commands run in the operating system's sandbox, as in Codex: Seatbelt on macOS and bubblewrap on Linux. The default mode, workspace-write, lets commands read the whole disk and write only the workspace and temporary directories, without network, and keeps .git, .uah, .agents, and .codex read-only.
-<!-- /memoria:export -->
 
 The profile and the bubblewrap layout are adapted from Codex rust-v0.156.1 (Apache-2.0; see `seatbelt/LICENSE-codex`). The decisions are recorded in the [sandbox plan](../../docs/design/sandbox.md), and the keys are in the [configuration reference](../../docs/configuration.md#3-sandbox-and-approvals).
 
@@ -15,9 +12,7 @@ The profile and the bubblewrap layout are adapted from Codex rust-v0.156.1 (Apac
 4. [Platforms](#platforms)
 5. [Environment](#environment)
 6. [Tests](#tests)
-<!-- /memoria:section -->
 
-<!-- memoria:section id="modes" files="sandbox.go gitdir.go canwrite.go spell.go" -->
 ## Modes
 
 The mode comes from `--sandbox`, `UAH_SANDBOX`, or `sandbox_mode`. The names are Codex's.
@@ -49,9 +44,7 @@ It applies in every mode, unsandboxed ones included: a command escalated out of 
 For a disposable build cache, write `GOCACHE="$UAH_GO_CACHE" go build ./...` directly in a Bash command. The engine provides this optional path under the session's scratch directory after the shell environment policy runs. The auto-reviewer gets its own path under `review-tmp`. uah does not set `GOCACHE` automatically. See [cache ownership and cleanup](../session/README.md#files-and-history).
 
 The user's own `!` commands (`internal/usershell`) have no session directory and keep the user's `$TMPDIR`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="grants" files="grants.go worktree.go gitdir.go canwrite.go" -->
 ## Session grants
 
 `Grants` are the directories a session made writable for the rest of the session ([configuration](../../docs/configuration.md#32-session-grants)). The engine adds them to the policy's `WritableRoots` for every patch and command, so they behave as `writable_roots` do, protected paths included. A session owns one `Grants`, and its subagents share it. `Add` takes only an existing directory given by its real path that passes `Grantable`: not the file system's root; neither the home directory nor a directory that holds it, compared without case and by identity; not a directory with a protected name (`~/.uah`, `~/.codex`); and not inside a `.git`, `.uah`, or `.uagent` directory, whose hooks and configuration run outside the sandbox. A worktree Codex keeps under `~/.codex/worktrees` can be granted, since `~/.codex` itself stays outside the grant. A grant keeps its directory as the file system spells it (`Canonical`: each name as its directory lists it), so a case alias on macOS never makes two grants, or a grant and another root's protected path, name one directory in two ways that Seatbelt, which compares names as strings, would take apart. A directory whose spelling cannot be read, because a directory on the way cannot be listed, is not granted. A directory inside an earlier grant is not added again.
@@ -73,9 +66,7 @@ A grant holds only for the directory it was made for: `Roots`, `List`, and `Vers
 Step 5 is the defense against a crafted `.git` file. Without it, a sandboxed command could write `gitdir: <common>/worktrees/bar` into a `.git` file in any directory it can write, such as `/tmp/x`, and so claim that directory. It cannot forge the link back, because the common directory is outside the writable roots or protected inside them.
 
 Codex (`openai/codex` at `afb436d`, 2026-10-04) has no automatic grant. Its patch approval request carries a `grant_root` field ("allow writes under this root for the remainder of the session"), but `codex-rs/core` always sends `None`, and the app server marks the field as unclear if honored. Its patch prompt offers "Yes, and don't ask again for these files" instead, which approves those paths for the session. Its `request_permissions` tool is the nearest thing that works: the model asks for file system or network permissions, and the user grants them for the turn or the session (`PermissionGrantScope`). uah's choice "allow writes to `<dir>`" is what `grant_root` describes, applied to commands too, and it is offered only to the user. uah adds the automatic grant for a worktree of the same repository, which Codex does not have.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="shell" files="shell.go denied.go sandbox.go" -->
 ## How a command is sandboxed
 
 `Policy.Wrap(argv)` returns the command line that runs `argv` under the policy. `Shell` builds on it: it writes a small script to `<state>/sandbox/sh-<hash>` that execs the sandbox around the real shell, so `<script> -c <command>` runs `<sandbox> <real shell> -c <command>`. Scripts are named by their content (`writeScript`), so a session reuses one and a changed policy gets a new one. `ShellCommand` is `Shell` for a shell with arguments of its own before the runner's `-c`, such as the `/bin/sh` that starts fish with the session's snapshot once it is there ([engine](../engine/README.md)); it always writes a script then. `WriteTrusted` writes another file the same way, named by a prefix and its content, such as that snapshot before the engine checks it and moves it to its fixed name.
@@ -87,9 +78,7 @@ The engine's Bash has two translators: one with the sandboxing script as its she
 When the platform has no sandbox, `Wrap` returns `ErrUnavailable`. The engine then asks for approval for every command that no rule allows.
 
 Two policy fields serve the session's [tool bridge](../engine/README.md#the-tool-bridge), which lets a command call the session's MCP tools with `uah tool`. `BinDir`, when set, goes first on `PATH`: the script sets it before its `exec` line, so the environment words after it, which read `"$PATH"` when the command runs, pass it on, and `Shell` writes a script even in full access for it. `BinDir` stays read-only as a `ReadOnly` path does, also inside a writable root, and its directories below that root cannot be renamed: an ephemeral session's (`uah exec --ephemeral`) lies under `$TMPDIR`, and a program a sandboxed command put there would run first on `PATH` in the next command a rule lets run outside the sandbox (`TestSeatbeltBinDirStaysReadOnly`, `TestLinuxBinDirStaysReadOnly`, and `TestExecEphemeralBinStaysReadOnly` end to end). `Sockets` are Unix sockets a command may connect to without the network: Seatbelt counts them as network, so its profile allows `AF_UNIX` sockets and an outbound connection to each path (`SOCKET_<n>` parameters), and to no other; under bubblewrap, a socket that is a file is reachable in any network namespace, so nothing is added. With the network, every socket is allowed already. `SetEnv` are variables every command gets, such as the bridge's token: under the default environment policy the script exports them itself when they are uah's own (`UAH_*`) and the temporary directory's, and execs the sandbox without an `env` process (about 1 ms a command); any other name, which the shell could treat as special or read-only (`UID`), or cannot name at all, goes through `/usr/bin/env` (`TestShellExportsWithoutEnv`, `TestShellKeepsInheritedNames`). And, since scripts hold them, `Shell` adds its directory to `Hidden` for every command, whatever its own policy sets, which bubblewrap covers with an empty, read-only tmpfs after every bind and Seatbelt denies reading (`HIDDEN_<n>`, by resolved path; with the network, any socket is open, so the token is what keeps sessions apart there too), so no other session's command, a reviewer's or one with the bridge off included, can read a token (`TestSeatbelt_HidesItsHiddenDirs`). `ProcIsolated` reports whether a sandboxed command sees only its own processes: false under bwrap without a fresh `/proc`, where `/proc/<pid>/root` reaches every process's files, the hidden ones included, so the engine offers no bridge there. A `PATH` the environment policy sets gets `BinDir` in front too; a policy that drops `PATH` keeps it dropped, and the engine then offers no bridge. 
-<!-- /memoria:section -->
 
-<!-- memoria:section id="platforms" files="seatbelt.go bwrap.go wrap_darwin.go wrap_linux.go wrap_other.go seatbelt/base.sbpl seatbelt/network.sbpl seatbelt/preferences.sbpl" -->
 ## Platforms
 
 | Platform | File | How |
@@ -101,13 +90,10 @@ Two policy fields serve the session's [tool bridge](../engine/README.md#the-tool
 bubblewrap mounts every protected path read-only after every writable bind, shallowest first, so no writable root, one nested in another or one a protected symlink leads into, covers it again.
 
 On Linux, a protected name that does not exist yet, such as `.git` in a workspace that is not a repository root, is not protected: bubblewrap can only mount over existing paths. Codex creates an empty directory for it, which breaks git in a subdirectory of a repository, so uah does not. Seatbelt protects missing names.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="environment" files="env.go shell.go" -->
 ## Environment
 
 Commands get the whole environment, as in Codex. `EnvPolicy` is Codex's `[shell_environment_policy]`: `inherit` (`all`, `core`, `none`), `ignore_default_excludes = false` to drop `*KEY*`, `*SECRET*`, and `*TOKEN*`, then `exclude`, `set`, and `include_only`, in Codex's order. When the policy is not the default, the script starts with `env -i` and copies each kept variable as `NAME="$NAME"` when the command runs, so no inherited value is written to disk. With a `TempDir`, the script then sets `TMPDIR`, `TMP`, `TEMP`, and `TMPPREFIX` into it, whatever the policy says about them. `EnvPolicy.Getenv` reads a few variables as a command would get them under the policy, for context preparation's notes on the locale and `PATH`.
-<!-- /memoria:section -->
 
 ## Tests
 

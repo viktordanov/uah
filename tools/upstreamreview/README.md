@@ -1,18 +1,13 @@
-<!-- memoria:section id="overview" files="main.go manifest.json" -->
 # Review a Codex release
 
-<!-- memoria:export id="summary" -->
 `upstreamreview` compares two pinned Codex releases with uah's prompt, review rubric, tool contracts and bundled model metadata. It prints one offline review queue with proposed three-way merges and leaves the checkout unchanged.
-<!-- /memoria:export -->
 
 1. [Collect the inputs](#collect-the-inputs)
 2. [Read the queue](#read-the-queue)
 3. [Check a new release](#check-a-new-release)
 
 The [manifest](manifest.json) compares [rust-v0.159.1](https://github.com/openai/codex/tree/8e68a98ef03cdde76d2e6800791ebdf1b3b95b24), the source of uah's [base instructions](../../docs/design/system-prompt.md), with [rust-v0.177.1](https://github.com/openai/codex/tree/68bee04c62461278e97c4b88a9b04770aaa8539b). It records both tags and commits, the SHA-256 of every source file at both commits, the license, each selector, its local counterpart and the local decisions to retain. The prompt model identifies the source text independently of uah's default model.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="usage" files="main.go manifest.go manifest.json" -->
 ## Collect the inputs
 
 The command runs offline. Collect the public files separately on a connected machine using Git, jq and curl. From the repository root, use a fresh directory outside the checkout and inspect the manifest before downloading.
@@ -57,9 +52,7 @@ go build -o "$fixtures/upstreamreview" ./tools/upstreamreview
 | 2 | Invalid input, provenance failure or command error. Check stderr. |
 
 The pinned pair should exit 1. The rubric, patch grammar and patch declaration match, the shell and question declarations need review, and the prompt and metadata are blocked. The prompt has an overlapping edit. The catalog adds `allow_only_chatgpt_workspace_executor`, `allow_only_codex_cloud_agent_orchestrator` and `model_messages.apps`. The two sources also disagree on `gpt-6.2-sol.service_tiers`. The local bundle keeps `priority` and `ultrafast` while the new upstream row lists only `priority`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="diff" files="compare.go rust.go registration.go git.go catalog.go main.go" -->
 ## Read the queue
 
 `--json` includes provenance and exact values for selected fields. `--details` adds upstream text diffs and the diff from the local copy to the preview. Git runs in a private temporary directory and prints the result of `merge-file --diff3`. No change is applied.
@@ -75,12 +68,9 @@ go test ./tools/upstreamreview
 go test -run '^Test(DefaultPrompt|Instructions_IsCodexsRubric|Tool_GrammarIsCodexs|Patch_IsCodexsCustomTool|Embedded_RunsToolsAndAnswers|Questions_Offered)$' \
   ./internal/instructions ./internal/codereview ./internal/patch ./internal/engine/embedded
 ```
-<!-- /memoria:section -->
 
-<!-- memoria:section id="extending" files="manifest.json manifest.go compare.go catalog.go" -->
 ## Check a new release
 
 Copy the manifest and keep the base that matches the approved prompt reference. Replace the candidate with a stable `rust-vX.Y.Z` tag, its peeled commit and independently checked SHA-256 values for the same paths. Collect the new refs and files as above. Pass `--manifest path/to/copy.json` to the existing binary, or rebuild after editing the embedded manifest.
 
 Resolve missing paths, selectors, unknown fields and overlapping edits individually. Keep the existing attribution and recheck the wire tests when any declaration moves. Update local hashes only after reviewing the corresponding local changes. Keep downloaded snapshots and previews out of the repository.
-<!-- /memoria:section -->

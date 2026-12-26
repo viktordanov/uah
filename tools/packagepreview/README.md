@@ -1,9 +1,6 @@
-<!-- memoria:section id="overview" files="main.go release.go" -->
 # Preview release packages
 
-<!-- memoria:export id="summary" -->
 `tools/packagepreview` reads an existing local tag, its four release archives and two package templates. It drafts release notes, a Homebrew formula and patch, and an AUR `PKGBUILD` in a new scratch directory. The tool works offline and never builds, installs or publishes a package.
-<!-- /memoria:export -->
 
 ## Prepare a draft
 
@@ -30,9 +27,6 @@ Review all four output files before using the [release runbook](../../docs/relea
 - `Formula/uah.rb` and `uah.rb.diff` show the same update. The patch is relative to the tap root. Git settings in a checkout enclosing the scratch directory cannot change the patch. An already current formula produces an empty patch.
 - `PKGBUILD` uses the two Linux hashes. A new upstream version resets `pkgrel` to `1`. For an existing version the release number stays unchanged.
 
-<!-- /memoria:section -->
-
-<!-- memoria:section id="checks" files="archive.go formula.go arch.go" -->
 ## Check the inputs
 
 The assets directory must contain exactly four `uah-VERSION-TARGET.tar.gz` archives and four corresponding `.tar.gz.sha256` files. Each checksum line contains a lowercase SHA-256 digest, two spaces, the exact archive basename and a newline. Supply ordinary files from a trusted source. A matching checksum detects corruption but cannot authenticate the publisher.
@@ -49,4 +43,3 @@ The tool reads each archive in memory with limits of 64 MiB compressed and 128 M
 Use the maintained tap and AUR templates for the target version or an earlier one. The tool refuses changes to the expected download paths, platform branches or installation checks. If the templates change, review those checks before updating the tool.
 
 Shell completions are generated at package time. The preview checks the recipe text for completion generation, version checks and the Arch installation paths. The Arch template must keep `options=('!strip' '!debug')` so it cannot silently disable `check()`. The command resolves the output parent before interpreting `..` across a symlink. It never runs a downloaded binary or evaluates either template. Runtime version, audit, completion and installation checks remain with the maintainer.
-<!-- /memoria:section -->

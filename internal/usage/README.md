@@ -1,11 +1,8 @@
-<!-- memoria:section id="overview" files="usage.go payload.go fetch.go reader.go" -->
 # Subscription usage
 
 The usage package reads the rate limits of the ChatGPT subscription behind the openai-codex provider: each window (a week, or 5 hours and a week), the percent used, and when it resets. `uah usage`, the TUI's `/status`, footer, and warnings, and `uah doctor` show it; the [usage design record](../../docs/design/usage.md) has the research and the decisions.
 
-<!-- memoria:export id="summary" -->
 The usage package reads the ChatGPT subscription's rate limits for the openai-codex provider, as Codex does: one read-only GET to the ChatGPT backend's usage endpoint with the login's credentials and uah's own identity. A reader caches the answer for 60 seconds and sends one request at a time; it reads on demand and after each run, never on a timer. Other providers have no usage.
-<!-- /memoria:export -->
 
 1. [The reader](#the-reader)
 2. [Reading usage](#reading-usage)
@@ -17,9 +14,7 @@ The usage package reads the ChatGPT subscription's rate limits for the openai-co
 The `cachestats` package accounts for what a session spends on its prompt cache: per request, the input the provider could have served from the cache, what it served, and why the rest missed. `/usage`, `/status`, and `uah sessions show` show it.
 
 The facts about Codex were checked against Codex `rust-v0.156.1`, and the facts about the runner against unreal-agent v0.1.1.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="reader" files="reader.go" -->
 ## The reader
 
 `Reader.Usage(ctx, maxAge)` returns the latest snapshot, reading the backend when the cached one is older than `maxAge`. `For(provider, opts)` returns the reader for a provider: a `CodexReader` for openai-codex, and for any other provider one whose error wraps `ErrUnsupported` and names it ("usage is not available for ollama").
@@ -32,9 +27,7 @@ The facts about Codex were checked against Codex `rust-v0.156.1`, and the facts 
 | Errors | The last snapshot comes back with the error, so `/status` can show it as stale |
 
 Only `internal/app` builds a reader: `app.NewUsage` for the settings' provider and base URL, once per session in `app.Setup` (`Result.Usage`), next to the model catalog. `cmd/uah` passes it to the TUI in `bubble.Deps.Usage`, and `app.Doctor` and `app.ReadUsage` build their own. The TUI's state and renderer use the types and the formatting in this package, never `Fetch`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="usage" files="usage.go payload.go fetch.go" -->
 ## Reading usage
 
 `Fetch(ctx, creds, opts)` sends one GET to `https://chatgpt.com/backend-api/wham/usage`, the endpoint that Codex's `/status` reads. The credentials are `codexauth.Creds`. The request sends the same headers that the engine sends to `/responses`: the bearer token, `ChatGPT-Account-ID`, and `originator` and `User-Agent` set to `uah-core`, not Codex's user agent. The client does not follow redirects, and an error never contains the token or the response body.
@@ -53,9 +46,7 @@ Only `internal/app` builds a reader: `app.NewUsage` for the settings' provider a
 | `ReachedType` | Why a limit is reached, when one is |
 
 A window's name comes from its length, not its position: `Label` returns `5h`, `daily`, `weekly`, `monthly`, or `annual` as Codex does. This is necessary because a Pro login returned only a weekly window, and the backend sent it as the primary window. `ResetLabel` gives Codex's reset time, `15:44` today or `15:44 on 26 Sep`. `Stale` applies Codex's 15-minute limit.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="rows" files="rows.go limit.go" -->
 ## Rows, warnings, and the limit
 
 `Snapshot.Rows` lists every window as a `Row` with its label (an additional limit's name first), and every place that shows usage draws from it:
@@ -69,17 +60,13 @@ A window's name comes from its length, not its position: `Label` returns `5h`, `
 | `Snapshot.Reached`, `BlockedUntil` | Whether a limit is used up, and when the usage frees up | `uah usage`, `uah doctor`, the limit notice |
 
 `LimitReachedIn` reads a run's failure text. The runner reports a failed model call as text only, such as `responses API request failed with status 429: …` or `responses API error usage_limit_reached: …`, and drops the body's `resets_at`. The function accepts `usage_limit_reached`, or 429 with "usage limit", and takes the reset time from the text when the body survived in it; otherwise the TUI reads the usage to say when to try again.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="calls" files="headers.go transport.go" -->
 ## Headers and errors
 
 The backend also sends the rate limits as headers on each `/responses` call (`x-codex-primary-used-percent`, `-window-minutes`, `-reset-at`, the same for `secondary`, and `x-codex-credits-*`). `ParseHeaders` reads them, including extra limit families such as `x-codex-other-primary-used-percent`. `Transport` is an `http.RoundTripper` that calls `Observe` with each response's snapshot. Nothing uses it yet: it can be used only by a client whose `*http.Client` uah builds, because the runner's openai-codex client builds its own client (option B in the design).
 
 `ParseLimitReached` reads the body of a 429 whose error type is `usage_limit_reached`, which gives the plan and the reset time.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="cache" files="cachestats/cache.go cachestats/attribute.go cachestats/summary.go" -->
 ## Session prompt cache
 
 OpenAI keeps a prompt cache per model and per reasoning effort, and drops it after the cache is idle for some time. A session pays for input it sent before when adaptive effort switches the effort, when the user switches the model or pauses, and when a compaction rewrites the history. The [cost study](../../docs/design/adaptive-effort-costs.md) measures the effort switches in the benchmark. `cachestats` measures all of these causes in real sessions.
@@ -116,9 +103,7 @@ cache 86% · missed 119k: effort switches 72k, cold start 9k, other 38k · ≈20
 ```
 
 `uah sessions show --json` adds `cache`: the summary (`requests`, `input`, `cached`, `output`, `missed` by cause, `missed_share`, `idle_gaps`, `longest_idle_gap_ms`) and `by_request`, each request with its model, effort, tokens, `expected`, `gap_ms`, and `misses`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="tokstats" files="tokstats/collect.go tokstats/stats.go" -->
 ## Token statistics
 
 `tokstats` adds up the tokens of every session in a state directory for `uah stats` ([design](../../docs/design/token-stats.md)). Unlike the rest of this package it reads no backend: only what uah recorded.
@@ -126,7 +111,6 @@ cache 86% · missed 119k: effort switches 72k, cold start 9k, other 38k · ≈20
 - **Collect** reads each finished run's tokens from the session index (`store.TokensIn`: start, model, workspace, `core.Tokens`), with the session's source from its sidecar (`tui`, `exec` for `uah exec` and follow-ups in CLI review parents, `subagent`, `review` for the read-only reviewer, `unknown` without one), and each compaction call's from the sessions' `compaction.jsonl` (source `compaction`, not a run), since no run's totals hold them, and each advisor call's from the sessions' `advisor.jsonl` (source `advisor`; a command's line has no tokens and is left out). A compaction that made no call (elide, clear) has none. A forked subagent's log starts with copies of its parent's records, so a call counts once (by its hash and time), as the parent's: the logs are read by depth in the sidecars' parents, so a session's parents come before it (a subagent ID without a sidecar's parent counts as one level down). A sidecar without a workspace (from before uah kept it) takes the workspace of the session's runs.
 - **Build** keeps the entries in the range (`Since`, `Until` excluded) and, with `Workspace`, one workspace's. Each entry's workspace is first made as `session.NormalDir` makes it (`Normal`, once per path), so the filter and the rows by workspace agree: `/tmp/x` and `/private/tmp/x` are one workspace. It groups the rows by day, ISO week, or month, every one from the range's first day (`Since`, or the first entry's) to its last (`Until`, or today) with an empty one too, or by model, workspace, or source, the largest total first. A row has the runs, the sessions with any entry, and the tokens; `Total` is Codex's, input not served from the cache plus output, since cached input is part of input and reasoning part of output.
 - **Days** are the range's days in `Now`'s location, stepped at local noon, since where a clock change skips midnight, midnight plus a day can land on the same date: the active ones (with any entry), their totals' mean, median, nearest-rank 90th percentile, and maximum with its day, and the streak of active days up to today, or up to yesterday while today has none yet. A run counts on the day it started. The report also has the total per run and per session and each model's share.
-<!-- /memoria:section -->
 
 ## Tests and the probe
 

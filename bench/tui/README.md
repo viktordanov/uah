@@ -1,13 +1,9 @@
-<!-- memoria:section id="overview" files="bench.sh summarize.py internal/sim/sim.go" -->
 # Go TUI options for the uagent live-run UI: survey and benchmark
 
-<!-- memoria:export id="summary" -->
 A reproducible survey and benchmark of Go TUI frameworks (Bubble Tea v2, Ultraviolet, vaxis, tcell, tview, gocui) for the uagent live-run UI: cold start, idle cost, streaming CPU, bytes written, and memory.
-<!-- /memoria:export -->
 
 Run `./bench.sh` on macOS to rebuild every spike and repeat the measurements, then `python3 summarize.py` to rebuild the tables.
 This is a separate Go module, so the root `go test ./...` and lint skip it.
-<!-- /memoria:section -->
 
 Date: 2026-09-23. Machine: Apple M4 Max (14 cores), macOS 27.2, Go 1.27.1 darwin/arm64.
 No AI models were called. All code is in this directory.

@@ -1,11 +1,8 @@
-<!-- memoria:section id="overview" files="contract.go prepare.go catalog.go" -->
 # Context preparation
 
 Context preparation gives a new session the facts its first turns would otherwise spend tool calls on. At the start of the session, adapters each write a short block about one part of the session: the environment, the sandbox, the workspace, the agent files, and the harness. The blocks' text is data: Markdown modules whose front matter says when each applies, which a user can replace and add to ([Modules](#modules)). uah sends the joined blocks once, as a developer message before the first user message. The model reads a developer message as the harness's, not the user's, so the block is no user turn and no request of its own: it goes with the first user message.
 
-<!-- memoria:export id="summary" -->
 Every new main session or subagent gets a developer message about its Git checkout, instruction files, shell, OS, sandbox, private `$TMPDIR` and Bash output. Markdown modules supply the guidance. A file under `~/.uah/prompts/context/` replaces a built-in module, and `~/.uah/prompts/context.d/` and trusted project files under `.uah/context.d/` add modules. `uah context` shows which apply and why. At submit, resume and fork, uah appends only changed checkout, permission and instruction facts. A fork also corrects the parent's `$TMPDIR`. Explicit task paths and patch targets can bring in more specific rules from workspace subdirectories. Turn off preparation with `context_preparation = false`, `--no-context-preparation`, or `UAH_CONTEXT_PREPARATION=off`.
-<!-- /memoria:export -->
 
 1. [The contract](#the-contract)
 2. [The prepared block](#the-prepared-block)
@@ -14,9 +11,7 @@ Every new main session or subagent gets a developer message about its Git checko
 5. [Tests](#tests)
 
 The engine calls `Prepare` in `internal/engine/embedded/prepare.go`; the [engine README](../engine/README.md#context-preparation) describes when. This README is the implementation reference; the [user guide](../../docs/context-preparation.md) explains the feature to users, with recipes and troubleshooting.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="contract" files="contract.go" -->
 ## The contract
 
 `contract.go` holds the shared contract. Each adapter implements `Adapter`: `Name()` is the block's title, and `Prepare(ctx, Facts)` returns the block, or `""` when the adapter has nothing to say. `Facts` is what the engine knows when a session starts:
@@ -41,9 +36,7 @@ The zero value of each environment field is the normal case, so facts that leave
 The text must be stable for the session: an adapter reads only the facts and the files, never the clock.
 
 The package is a domain package ([architecture](../../docs/documentation/architecture.md#import-directions), rule 2): it imports no uah package but the leaf `internal/shellenv`, and nothing of the runtime. The engine (`internal/engine/embedded/prepare.go`) fills `Facts`, including what only the runtime knows, such as `MaxOutputLength`, and gives the modules a `Checker` that runs checks in its sandbox. No adapter parses another package's text: the instruction files come as paths, not from the system prompt's headers. `Workspace` runs read-only git through `os/exec`, as the domain package `internal/gitdiff` does.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="block" files="prepare.go updates.go" -->
 ## The prepared block
 
 `Prepare(ctx, facts, adapters...)` runs the adapters at the same time and joins their blocks in the adapters' order:
@@ -77,9 +70,7 @@ An adapter with nothing to say gets no section. Each block is cut to 4 KiB (`Max
 The engine sends it as a developer message (`core.RoleDeveloper`), so the TUI, `uah sessions show`, the auto-reviewer, and the agent benchmark tell it from the user's messages by its role: a `core.DeveloperMessage` event, a `developer` input in the session file. The TUI shows the initial preparation as one notice. For later corrections, the TUI checks `MessageIDPrefix` and `Topic` before grouping adjacent updates by topic. The session file and `uah sessions show` retain separate entries. The auto-reviewer and the benchmark's turn count leave developer messages out. A session from before the developer role has it as a user message; `IsPrepared` recognizes it by its tag there, and the same places treat it the same way.
 
 `Recent.Clone` copies both the path order and the index. While a live input can still be withdrawn, the engine works on that copy. Only a delivered input can change which rules the next request has to send.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="adapters" files="blocks.go environment.go workspace.go context/harness/tool-bridge.md" -->
 ## The adapters
 
 `Modules.Adapters()` gives the engine the adapters in this order. Each built-in block but `workspace` joins the text of its [modules](#modules) that apply, a line apart, in the order `blocks` (`blocks.go`) lists them; the table says what the modules there say. Then each extra module that applies is a block of its own, under its id.
@@ -91,9 +82,7 @@ The engine sends it as a developer message (`core.RoleDeveloper`), so the TUI, `
 | `Workspace` (`workspace`) | The git branch, `git status --short` (at most 20 lines), and `git ls-files` by top directory with file counts (at most 40 entries). Each git command has 2 seconds. Git names with invalid UTF-8 bytes use quoted byte escapes in the initial block and later corrections. Change detection still compares the original branch bytes. Outside a git repository the block is empty. This block is code, not modules: it reports git's output under short labels |
 | `AgentFiles` (`agent files`) | Lists `Facts.InstructionFiles` from the host prompt, where the [instructions loader](../instructions/README.md#includes) expands `@` lines. More specific rules can apply in subdirectories. Replacement prompts such as a reviewer's report `Facts.OmittedInstructionFiles`. `Facts.InstructionsOff` distinguishes disabled discovery from a workspace with no files. Modules `agent-files`, `agent-files-omitted`, `agent-files-off`, `agent-files-none` |
 | `Harness` (`harness`) | How to use the Bash tool's `max_output_length` (its default, `MaxOutputLength`, which the engine passes from uah-core: 40,000 characters, which this does not change): leave it unset when the whole output is needed, set it only for noisy commands and to what will be read, and narrow a command whose output was cut instead of running it again with a bigger limit. Module `harness/output`; and, when the [tool bridge](../engine/README.md#the-tool-bridge) is available (`Facts.ToolBridge`, `when: {tool_bridge: true}`), how to call MCP tools with `uah tool`. The shared `harness/tool-bridge` module covers MCP. Bash describes `computer_use` separately when the run offers it. |
-<!-- /memoria:section -->
 
-<!-- memoria:section id="modules" files="module.go catalog.go blocks.go check.go listing.go overrides.go" -->
 ## Modules
 
 Every text of the built-in blocks is a Markdown file under `context/`, embedded with `go:embed`: the blocks' modules and the library (`library/`). A block's code only computes the facts and joins the modules that apply, so the wording and the conditions live in the files. With the built-ins alone the blocks are byte for byte what round 1 wrote, for every shell, OS, and sandbox mode (a sandboxed session always has its `$TMPDIR`); `TestDefaultsMatchRound1` holds them to it. Round 1 had no text for Linux or for a sandbox without network (the Bash tool's description covers that), so there are no `os/linux` or `sandbox/no-network` modules; a user can add them in `context.d`.
@@ -154,7 +143,6 @@ A project module is untrusted until `uah context trust` approves it, like a proj
 ### `uah context`
 
 `uah context` lists every module (built-in, library, user, project, and files that failed) with its block, source, state (`on`, `off`, `untrusted`, `error`), and whether it applies to a new main session in the workspace and why, such as `when.shell: zsh is not fish` or `files: none of go.mod in the workspace` (`Modules.Explain`). A pinned replacement's source says it is identical to the built-in. The session's facts come from the same settings a session would use (`app.PreviewContext`). `--show` prints the context a new main session and a read-only subagent would get, and `--json` prints the list (and with `--show` the two contexts) as JSON. `uah context trust` trusts the workspace's project modules as they are now.
-<!-- /memoria:section -->
 
 ## Tests
 

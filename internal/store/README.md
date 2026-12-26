@@ -1,16 +1,11 @@
-<!-- memoria:section id="overview" files="store.go query.go" -->
 # Session index
 
 The store is a SQLite index of uagent's run records at `<state>/uah.db`. It makes session listing, full-text search, and activity counts fast without rereading every run summary. It can be deleted at any time; the next open rebuilds it from the files.
 
-<!-- memoria:export id="summary" -->
 A rebuildable SQLite index of the run records makes session listing, full-text search, and activity counts fast. The files stay the source of truth: the index reconciles against them on every open, and listing falls back to a file scan when the index cannot be used.
-<!-- /memoria:export -->
 
 The [state storage record](../../docs/design/state.md) explains why the files stay authoritative and how the index differs from the first design.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="index" files="store.go query.go copy.go" -->
 ## How it works
 
 1. `Open` uses WAL mode so several uah processes can share `uah.db`. A schema version change rebuilds the tables. On an existing version 3 database, `Open` adds `runs_by_stamp` in place once. It covers the run ID, summary modification time and size, so reading all the stamps skips the longer prompt and token fields.
@@ -34,4 +29,3 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 `CopyIndex` copies an index into another state directory for the one-time move to `~/.uah` (`internal/home/migrate`). SQLite writes a consistent snapshot with `VACUUM INTO`, so another uah may hold it open; the old directory is only read (opened immutable when no WAL exists, so no `-wal` or `-shm` file appears next to it). The copy's `dir` column is repointed at the new `runs/`.
 
 `Reconcile` and `Forget` maintain the indexed runs. Runs written by `uagent` or another uah process appear on the next open. `TestIndexMatchesTheFiles` requires the index and the file scan to return the same sessions, and `TestLoadMatchesTheScan` the same runs of one session; `BenchmarkLoadSession` compares the two on 2,000 runs. `TestCacheStatsMatchesALoad` requires `CacheStats` to match the accounting of a full `Load`, the first time and again, with a compaction and a rewind, and after a run's events or `stderr.log` change or a run goes; `BenchmarkCacheStats` compares the two on 100 runs of 10 turns. `BenchmarkRebuildIndex` times a cold open at the same size. `BenchmarkReconcileChanges` compares unchanged opens with one or 100 restamped runs. `BenchmarkLongPrompts` separates reconciliation from listing on 2,000 runs with 9 KiB prompts. `TestStampIndexUpgradeAndRewrite` covers upgrades and same-size edits. `TestSessionListingTiedStarts` checks ties across listing, prefix lookup and search. `TestReconcileMixedChanges` covers replacements, missing files, partial writes and deletion across batches. `BenchmarkResumeLibrary` measures the picker and a single ID lookup with an up-to-date index, empty launches and reviews. `TestReconcileReplacesSearchText` checks that changed and deleted runs leave no stale search results. `TestRecentSummaryStatsRebuildAndFileFallback` checks the one-time rebuild, read-only source files and the full replay fallback.
-<!-- /memoria:section -->

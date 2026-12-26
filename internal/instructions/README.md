@@ -1,11 +1,8 @@
-<!-- memoria:section id="overview" files="instructions.go include.go codex.go environment.go" -->
 # Instructions
 
 The instructions package finds instruction files the way Codex does (AGENTS.md, checked against `codex-rs/core/src/agents_md.rs`) and builds the runner's system prompt from them. The runner in uah-core v0.16.0 reads no instruction files itself, and a system prompt replaces its default one, so uah keeps base instructions in front: uah's default prompt (Codex's prompt for gpt-6.1-sol, at rust-v0.159.1, adapted to uah's tools), or the text of `model_instructions_file`. Codex's `<environment_context>` block ends the prompt. The package also holds Codex's prompt word for word and the runner's own host prompt, which `uah prompts init` writes as `system-codex.md` and `system-runner.md`.
 
-<!-- memoria:export id="summary" -->
 uah finds instruction files the way Codex does: the user's AGENTS.md, then one file per directory from the project root down to the workspace (AGENTS.override.md, else AGENTS.md, else a configured fallback such as CLAUDE.md). A line that is only `@path` in a file is replaced by that file's text, as Claude Code's imports are. They are joined, capped at 32 KiB, and placed after the base instructions (uah's default prompt, adapted from Codex's, or the file that Codex's `model_instructions_file` key names), and Codex's environment context (the workspace, shell, date, and time zone) follows them. Skills come from Codex's skill folders.
-<!-- /memoria:export -->
 
 The keys are in the [configuration reference](../../docs/configuration.md#5-instructions-prompts-and-context).
 
@@ -14,9 +11,7 @@ The keys are in the [configuration reference](../../docs/configuration.md#5-inst
 3. [The system prompt](#the-system-prompt)
 4. [Skills](#skills)
 5. [Tests](#tests)
-<!-- /memoria:section -->
 
-<!-- memoria:section id="discovery" files="instructions.go scope.go scoped_read.go scoped_tail.go taskpaths.go tasknames.go taskname_darwin.go taskname_linux.go taskname_other.go" -->
 ## Discovery
 
 `Discover(workspace, userFiles, options)` lists the files in the order they apply:
@@ -38,9 +33,7 @@ Setup binds the project and workspace to their device and inode. A refresh check
 Each lookup shares the configured text budget up to 32 KiB. The reader expands only complete `@` directives. An absolute include or a selected rule’s absolute symlink target may use the project or workspace spelling captured at startup. The reader translates that prefix once, checks the current boundary and rejects links in the remaining path. Each scoped include must name an exact file without links. The verification pass follows complete directives even when the display ends before or inside them. It keeps track of code fences across the cutoff, uses the full reference relative to the file containing it, and follows nested references through the same five levels. The same check applies when the include budget leaves room only for an omission notice. A reference found during verification alone cannot display its contents, consume display space or prevent a later visible include. The reader compares the device and inode of the verified open file against the selected instructions and prior includes. Aliases of a file share one entry in the include budget unless a relative directive would resolve under a different parent. For such a guide the reader checks the identity of the open parent directory too. Each distinct parent gets its own expansion and shares the same total byte limit. Leading `./` and `../` components may stay within the root. The reader rejects protected components, interior traversal and trailing separators before resolving the name. If an include reaches the limit, the notice names the included file. Discovery stops before a protected directory, including the legacy `.uagent` directory, and retains the rules of ordinary parents. A traversal component in a task path disqualifies that path. An overlong name in task text does not hide other task paths.
 
 Task paths containing `..` are rejected, including a final `..` next to sentence punctuation or within quotes. A read error during a task refresh omits the failed directory from the results and reports it alongside the successful rules. A failed include, even several files deep, leaves the last verified rule in effect. An unreadable rule does not count as a deletion. The patch gate refuses uncheckable targets. It calculates a short SHA-256 digest of each file and its loaded includes independently of how much text earlier files left room for. A truncated rule identifies the file that still needs reading. If the outer display limit cuts through an expanded include, the warning names the innermost file at the cut or the first missing include. The expander tracks the actual byte ranges so text imitating an include tag cannot substitute another filename. The reader validates UTF-8 across the whole file, including characters split at a display or read boundary. It streams the excess with one reusable 32 KiB buffer and keeps only the missing references. Each lookup has an 8 MiB source budget and a shared limit of 16,384 include checks, so even empty files cannot cause unlimited reads. The count includes visible lookups and distinct omitted names in each source. A repeated hidden reference to the same resolved path within a rule reuses the check unless the new route can reach deeper descendants. Different directories can give a hard-linked file different relative targets. A limit failure leaves the rule unverified and blocks patches that require it. The model sees only changed rules, including a notice when a previously active file disappears.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="includes" files="include.go instructions.go" -->
 ## Includes
 
 `Assemble` expands the `@` lines of each instruction file in place, as Claude Code expands a CLAUDE.md's imports, so a global `~/.codex/AGENTS.md` with `@RTK.md` gives the model RTK.md's text without a tool call. The rules (`include.go`):
@@ -54,9 +47,7 @@ Task paths containing `..` are rejected, including a final `..` next to sentence
 7. At startup, a file that cannot be read is noted with the reason, such as `no such file or directory`. Scoped verification returns an error instead.
 
 `project_doc_max_bytes` caps the files with their includes expanded. `File.Includes` lists the files expanded into each instruction file, in order.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="prompt" files="instructions.go codex.go codex_prompt.md default_prompt.md default_prompt.diff environment.go" -->
 ## The system prompt
 
 1. `Assemble` joins the files in order, each under a `## <path>` header with its [includes](#includes) expanded, and skips blank files. It stops before the file that would pass `project_doc_max_bytes` (32 KiB by default); a first file larger than the cap is cut.
@@ -67,9 +58,7 @@ Task paths containing `..` are rejected, including a final `..` next to sentence
 The uah-core v0.16.0 context builder puts its preamble and any available skills before this prompt. `--no-instructions` or `[instructions] enabled = false` turns discovery off, but a `model_instructions_file` and the environment still apply. A request with no system prompt gets `DefaultPrompt` from the embedded engine. Subagents get the parent's system prompt, byte for byte, then a role's instructions; `SubagentNote` (from Codex's subagent role text: the final answer goes back to the parent agent) follows the task in a child's first message, so the base stays unchanged. A fork keeps the parent’s system prompt. Matching prefixes can yield partial [cache hits](../../docs/design/subagents.md).
 
 `DefaultPrompt` (`codex.go`, `default_prompt.md`) is `CodexPrompt` with the nine hunks of `default_prompt.diff`, which [the system prompt record](../../docs/design/system-prompt.md) explains. Its terminal guidance honors the user’s format and preferences in skills and project instructions. It allows Unicode box drawing and keeps plain ASCII as a fallback. `WithoutQuestionTool` takes hunk 4's sentences on `request_user_input` out again, back to ledger item 63's text, for a session with the tool turned off (`[tools.experimental_request_user_input] enabled = false`; `internal/app` applies it to the base instructions). `CodexPrompt` (`codex_prompt.md`) is Codex's base instructions for gpt-6.1-sol at rust-v0.159.1, word for word; uah keeps it so the diff can be applied again when Codex's template changes. `RunnerHostPrompt` is unreal-agent-runner's default text (the same in v0.1.1 and v0.2.0), uah's default before `DefaultPrompt`. `uah prompts init` writes the three as `system.md`, `system-codex.md`, and `system-runner.md`, and `model_instructions_file` can name any of them. The [configuration reference](../../docs/configuration.md#54-codexs-prompt) lists the changes.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="skills" files="instructions.go" -->
 ## Skills
 
 Skills are Codex's `<name>/SKILL.md` folders. The embedded engine (`internal/engine/embedded/skills.go`) reads them with the runner's own parser and offers them through the runner's `SkillUse` tool. The folders, most specific first:
@@ -81,7 +70,6 @@ Skills are Codex's `<name>/SKILL.md` folders. The embedded engine (`internal/eng
 5. uah's system skills in `~/.uah/skills/.system` ([`internal/systemskills`](../systemskills/systemskills.go)), embedded in the binary and written there when a session starts, each with its `SKILL.md` and Codex's `agents/openai.yaml` (the name the `$` menu shows), because `SkillUse` reads a skill from a file, as Codex writes its own under `$CODEX_HOME/skills/.system`. Being last, any skill of the same name replaces one. `uah-customization` explains context preparation and the other customization points.
 
 A name found in a more specific folder wins.
-<!-- /memoria:section -->
 
 ## Tests
 

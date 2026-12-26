@@ -1,11 +1,8 @@
-<!-- memoria:section id="overview" files="sessionfile.go data.go" -->
 # The session file
 
 The runner (uah-core v0.16.0) writes each session’s history to `sessions/<id>.session.jsonl` in uah's home. This package only reads the file. This README documents the file as a versioned format, so a program outside uah can read a session's history without starting uah. It uses no runner code.
 
-<!-- memoria:export id="summary" -->
 The runner's session file, `sessions/<id>.session.jsonl`, is a versioned JSON-lines format: a version-2 header, then items numbered by `Sequence`, the stable cursor for paging. uah documents the format and reads it by the documented rules, and a test fails when the runner's output stops following them.
-<!-- /memoria:export -->
 
 The rules were checked against unreal-agent-runner v0.1.1; uah-core, the runtime in `go.mod`, keeps the format.
 
@@ -17,9 +14,7 @@ The rules were checked against unreal-agent-runner v0.1.1; uah-core, the runtime
 6. [Files beside the session file](#files-beside-the-session-file)
 7. [Reading it from Go](#reading-it-from-go)
 8. [Tests](#tests)
-<!-- /memoria:section -->
 
-<!-- memoria:section id="format" files="sessionfile.go data.go" -->
 ## The file
 
 Each line is one JSON record, `{"type": ..., "data": ...}`. The runner only appends lines. A reader follows these rules:
@@ -85,9 +80,7 @@ These files change what the model sees. They never remove an item from the sessi
 - `sessions/<id>.websearch.jsonl`: one line for each hosted web search, which the runner leaves out of the session file: the `web_search_call` `item` as Codex sends it back, the ID of the output item it came `before` (or, when none followed it, `after`), and the time `at`. The model sees the search next to that item for as long as the item is in its context.
 - `sessions/<id>.effortupdates.json`: present once the backend rejected the session's effort updates (`configuration_update` items): the time `at` and the `error`. Its later runs and its forks then change the effort per request.
 - `sessions/operations/<id>/<operation>/`: the full output of each command, in `out` and `err`. The operation snapshots in the session file give the paths (`State.OutPath` and `State.ErrPath`) and, when the operation is done, its `State.Result`.
-<!-- /memoria:section -->
 
-<!-- memoria:section id="usage" files="sessionfile.go data.go" -->
 ## Reading it from Go
 
 - `Read(path, after, limit)` returns the header and a `Page`: the items with a `Sequence` higher than `after`, at most `limit` of them (all when `limit` is 0), with `Next`, the cursor for the next page, and `More`. It refuses a header with another version (`ErrVersion`).
@@ -97,7 +90,6 @@ These files change what the model sees. They never remove an item from the sessi
 - The reader takes each line from `lineio.BorrowLine` (`internal/lineio`), which shares the buffered bytes until the next read. A line larger than the buffer gets its own storage. Page items own their decoded data and operation snapshots.
 - `Last(path)` returns the last item. It reads from the end of the file, so its cost does not grow with the history. The session writes the sidecar's `last_sequence` and `last_activity` with it.
 - `Item.Decode` and `Output.Decode` decode the data into `Input`, `Turn`, `ModelResponse`, `ToolCallStatus`, `Fork`, `Message`, `Reasoning`, or `ToolCall`. `Operation` reads an operation snapshot.
-<!-- /memoria:section -->
 
 ## Tests
 
