@@ -12,18 +12,24 @@ import (
 	"github.com/viktordanov/uah/internal/config/tomledit"
 )
 
-// memKeyring is a keyring in memory that can be locked, or refuse a save.
+// memKeyring is a keyring in memory that can be locked, also after some
+// loads, or refuse a save.
 type memKeyring struct {
 	logins       map[string]Credentials
 	locked, full bool
+	lockAfter    int // so many loads, when positive
 }
 
 var errKeyring = errors.New("the keyring refused")
 
 func (k *memKeyring) Load(server, url string) (Credentials, error) {
 	c, ok := k.logins[storeKey(server, url)]
+	locked := k.locked
+	if k.lockAfter--; k.lockAfter == 0 {
+		k.locked = true
+	}
 	switch {
-	case k.locked:
+	case locked:
 		return Credentials{}, errKeyring
 	case !ok:
 		return Credentials{}, ErrNoCredentials
@@ -54,6 +60,13 @@ func (k *memKeyring) Delete(server, url string) (bool, error) {
 
 	return ok, nil
 }
+
+// heldFile is a file store whose lock another uah holds during Replace.
+type heldFile struct{ *FileStore }
+
+var errHeld = errors.New("another uah is editing the file")
+
+func (heldFile) Replace(Credentials, Credentials) (bool, error) { return false, errHeld }
 
 // TestAutoStoreReplace: a refreshed login is kept wherever it can be, in
 // the keyring or the file, and no older copy of it stays in the other.
@@ -112,6 +125,7 @@ func TestAutoStoreReplace(t *testing.T) {
 		k.full = true
 		replace(t, s, true)
 		holds(t, f, "new")
+		holds(t, s, "new")
 	})
 	t.Run("in the keyring, with a stale copy in the file", func(t *testing.T) {
 		t.Parallel()
@@ -121,6 +135,26 @@ func TestAutoStoreReplace(t *testing.T) {
 		replace(t, s, true)
 		holds(t, k, "new")
 		holds(t, f, "")
+	})
+	t.Run("replaced in a keyring that locks, with a stale copy in the file", func(t *testing.T) {
+		t.Parallel()
+		s, k, f := open(t)
+		require.NoError(t, k.Save(login("another")))
+		require.NoError(t, f.Save(login("old")))
+		k.lockAfter = 1
+		replace(t, s, false)
+		k.locked = false
+		holds(t, s, "another")
+	})
+	t.Run("in a file another edit holds, with a locked keyring", func(t *testing.T) {
+		t.Parallel()
+		_, k, f := open(t)
+		k.locked = true
+		require.NoError(t, f.Save(login("old")))
+		held := heldFile{f}
+		_, err := autoStore{keyring: k, file: held}.Replace(login("old"), login("new"))
+		require.ErrorIs(t, err, errHeld, "never saved without the check under the lock")
+		holds(t, f, "old")
 	})
 	t.Run("replaced or gone meanwhile", func(t *testing.T) {
 		t.Parallel()

@@ -129,11 +129,11 @@ func lockUserFile(path string) (unlock func(), err error) {
 // written when it does not exist.
 func realFolder(path string) string {
 	dir := cmp.Or(parentOf(path), ".")
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil { // first: Abs would clean a link's ..
-		dir = resolved
+	if wd, err := os.Getwd(); err == nil && !filepath.IsAbs(dir) {
+		dir = wd + string(filepath.Separator) + dir // Join would clean a link's ..
 	}
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
 	}
 
 	return dir

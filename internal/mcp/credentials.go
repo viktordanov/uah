@@ -150,12 +150,8 @@ func (keyringStore) Save(c Credentials) error {
 	return nil
 }
 
+// Replace checks and saves in two steps: the keyring has no lock.
 func (s keyringStore) Replace(old, next Credentials) (bool, error) {
-	return checkAndSave(s, old, next) // the keyring has no lock
-}
-
-// checkAndSave is Replace in two steps, for a store without a lock.
-func checkAndSave(s CredentialStore, old, next Credentials) (bool, error) {
 	current, err := s.Load(old.ServerName, old.ServerURL)
 	if errors.Is(err, ErrNoCredentials) || err == nil && !sameLogin(current, old) {
 		return false, nil
@@ -183,8 +179,7 @@ func (keyringStore) Delete(server, url string) (bool, error) {
 }
 
 // autoStore prefers the keyring. A save that the keyring refuses goes to
-// the file; a save to the keyring removes the file's copy. Loads fall back
-// to the file.
+// the file. Either removes the other's copy. Loads fall back to the file.
 type autoStore struct {
 	keyring CredentialStore
 	file    CredentialStore
@@ -201,23 +196,37 @@ func (s autoStore) Load(server, url string) (Credentials, error) {
 
 func (s autoStore) Save(c Credentials) error {
 	if err := s.keyring.Save(c); err != nil {
-		return s.file.Save(c) // the file store's own error
+		if err := s.file.Save(c); err != nil {
+			return err // the file store's own error
+		}
+		_, _ = s.keyring.Delete(c.ServerName, c.ServerURL) // Load would find the older one first
+
+		return nil
 	}
 	_, _ = s.file.Delete(c.ServerName, c.ServerURL)
 
 	return nil
 }
 
-// Replace replaces a login in the file under its lock. One in the keyring,
-// or in a file it cannot write, it saves as Save does.
+// Replace replaces a login where Load finds it. The file it edits only
+// under its lock, so a file that cannot be written leaves the keyring.
 func (s autoStore) Replace(old, next Credentials) (bool, error) {
-	if _, err := s.keyring.Load(old.ServerName, old.ServerURL); err != nil {
-		if replaced, err := s.file.Replace(old, next); err == nil {
-			return replaced, nil
+	if current, err := s.keyring.Load(old.ServerName, old.ServerURL); err == nil {
+		if !sameLogin(current, old) {
+			return false, nil
 		}
+
+		return true, s.Save(next)
+	}
+	replaced, err := s.file.Replace(old, next)
+	if err == nil {
+		return replaced, nil
+	}
+	if current, lerr := s.file.Load(old.ServerName, old.ServerURL); lerr != nil || !sameLogin(current, old) || s.keyring.Save(next) != nil {
+		return false, err // the file store's own error
 	}
 
-	return checkAndSave(s, old, next)
+	return true, nil
 }
 
 func (s autoStore) Delete(server, url string) (bool, error) {
