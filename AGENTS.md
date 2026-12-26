@@ -8,6 +8,7 @@ Start with `git status -sb` and the task’s base branch. Preserve existing edit
 | The current path, owner or test | [Architecture](docs/architecture/README.md) and [package contracts](README.md#code-map) |
 | Open work, evidence or the next actor | [Ledger](docs/ledger/LEDGER.md) in the `main` checkout |
 | Checkout, engineering and safety rules | [Local rules](docs/ledger/AGENT-RULES.md) and [verification](docs/agents/changes.md) |
+| Starting a build or preparing `uah review` | [Job caches and review briefs](docs/agents/review-and-build.md) |
 | Opening a PR | [Contributing](CONTRIBUTING.md) and the [PR template](.github/pull_request_template.md). Report the checks you ran, failures and any help needed. |
 | Benchmarks, model updates or packaging | [Tools](tools/README.md) and [release guide](docs/releasing.md) |
 

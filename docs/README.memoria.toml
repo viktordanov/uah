@@ -1,0 +1,4 @@
+# Only skip numeric RELEASE-X.Y.md drafts. scripts/release-check.sh reads them from Git.
+ignore = ["ledger/RELEASE-[0-9]*.[0-9]*.md"]
+# A glob star also matches text and dots. Keep suffixes and extra version parts in scope.
+include = ["ledger/RELEASE-*[!0-9.]*.md", "ledger/RELEASE-*.*.*.md"]

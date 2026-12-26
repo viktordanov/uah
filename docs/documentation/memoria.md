@@ -10,6 +10,8 @@ To change the pin, use the new binary to run `memoria integrations github upgrad
 A README covers selected files in its own folder and below it. It stops covering a subfolder only when it links to or imports a README in that subfolder: a handoff.
 The root README hands off to the package READMEs and [docs index](../README.md). The index covers the ledger, local rules, design records and release history. It hands off the [architecture](../architecture/README.md) and study folders to their linked READMEs. [Make and verify a change](../agents/changes.md) opts in separately with markers.
 
+The [docs selection rules](../README.memoria.toml) skip temporary `docs/ledger/RELEASE-X.Y.md` drafts. Keep the draft in Git. [Release preflight](../../scripts/release-check.sh) reads it from the candidate commit. The ledger, release guide and [release evidence](../releases.md) stay in scope.
+
 A ledger change can make the docs index pending even when its description is still accurate. Review that file against the change. A new evidence folder with a README needs a link in its parent index. Keep `files=` paths current when material moves. A current lock establishes review of these inputs. It cannot certify that a design shipped or that a ledger condition passed.
 
 A section's `files=` must name files that its README covers, never another README or a file in a handed-off folder.

@@ -41,7 +41,7 @@ The lead maintains the release draft on main. Keep implementation and pin change
 
 Use the previous release’s sections. Compare against the last shipped tag, remove anything already released and explain new defaults. Name the builds and fixtures behind performance numbers. Link to evidence that will survive removal of the draft.
 
-For each repository set `version` without the leading `v`, `tag="v$version"` and `notes` to its own public notes file. Use a fresh scratch directory `S` outside the checkout. Run commands from the corresponding repository root.
+For each repository set `version` without the leading `v`, `tag="v$version"` and `notes` to its own public notes file. Use [the job’s scratch directory and build caches](agents/review-and-build.md#keep-the-build-cache-for-one-job) through publication. Start with fresh notes and package output for each candidate. Run commands from the corresponding repository root.
 
 For a minor release, update the version in [title.html](assets/title.html). Check the [model](../internal/app/catalog_defaults.go) and [effort](../internal/app/resolve.go). Render and measure it from the repository root on macOS.
 
