@@ -14,6 +14,7 @@ import (
 )
 
 func TestReviewMapIndexRestoredWorktree(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	before := "keep\none\ntwo\nthree\nfour\nfive\nend\n"
 	r.write("file", before)
@@ -37,6 +38,7 @@ func TestReviewMapIndexRestoredWorktree(t *testing.T) {
 }
 
 func TestReviewMapIndexShiftedRename(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	before := strings.Repeat("before\n", 40) + "old\n" + strings.Repeat("after\n", 40)
 	r.write("old", before)
@@ -57,6 +59,7 @@ func TestReviewMapIndexShiftedRename(t *testing.T) {
 }
 
 func TestReviewMapIndexAddDeleteAndMode(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.git("config", "core.filemode", "true")
 	r.write("script", "echo hi\n")
@@ -81,6 +84,7 @@ func TestReviewMapIndexAddDeleteAndMode(t *testing.T) {
 }
 
 func TestReviewMapIndexGitlink(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("file", "base\n")
 	base := r.commit("base")
@@ -96,6 +100,7 @@ func TestReviewMapIndexGitlink(t *testing.T) {
 }
 
 func TestReviewMapIndexConflicts(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("x", "base\n")
 	base := r.commit("base")
@@ -126,6 +131,7 @@ func TestReviewMapIndexConflicts(t *testing.T) {
 }
 
 func TestReviewMapIndexSharedLimits(t *testing.T) {
+	t.Parallel()
 	t.Run("distinct paths", func(t *testing.T) {
 		r := repoWithEmptyBase(t)
 		for i := range 200 {
@@ -154,6 +160,7 @@ func TestReviewMapIndexSharedLimits(t *testing.T) {
 }
 
 func TestReviewMapIndexSkipsFilters(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("file", "before\n")
 	r.commit("base")
@@ -169,6 +176,7 @@ func TestReviewMapIndexSkipsFilters(t *testing.T) {
 }
 
 func TestReviewMapUntrackedLinkSharesByteLimit(t *testing.T) {
+	t.Parallel()
 	r := repoWithEmptyBase(t)
 	data := strings.Repeat("x", 512<<10)
 	for i := range 16 {
@@ -185,6 +193,7 @@ func TestReviewMapUntrackedLinkSharesByteLimit(t *testing.T) {
 // A literal " b/" in the path is indistinguishable from a separator
 // unless the two path spellings are compared.
 func TestReviewMapHeaderOnlyPaths(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.git("config", "core.filemode", "true")
 	paths := []string{"dir b/x", "mode b/x", "directory b/a b/x", "quote\" b/x", "é b/x"}
@@ -210,6 +219,7 @@ func TestReviewMapHeaderOnlyPaths(t *testing.T) {
 }
 
 func TestReviewMapHeaderOnlyLimit(t *testing.T) {
+	t.Parallel()
 	r := repoWithEmptyBase(t)
 	for i := range 201 {
 		r.write(fmt.Sprintf("%d b/x", i), "\x00")
