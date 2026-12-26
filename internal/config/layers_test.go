@@ -335,19 +335,31 @@ func TestLayersWithoutHalfWrittenFiles(t *testing.T) {
 // link in the other's folder: neither update waits for the other's lock
 // while holding the one the other needs.
 func TestUpdateThroughCrossedLinks(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
-	require.NoError(t, os.Symlink(filepath.Join(b, "target.toml"), filepath.Join(a, "config.toml")))
-	require.NoError(t, os.Symlink(filepath.Join(a, "target.toml"), filepath.Join(b, "config.toml")))
-	for range 50 {
-		write(t, filepath.Join(a, "target.toml"), "model = \"m\"\n")
-		write(t, filepath.Join(b, "target.toml"), "model = \"m\"\n")
-		done := make(chan error, 2)
-		for _, dir := range []string{a, b} {
-			go func() {
-				_, err := config.AddNewSettings(filepath.Join(dir, "config.toml"), "main", false)
-				done <- err
-			}()
-		}
-		require.NoError(t, errors.Join(<-done, <-done))
+	root := t.TempDir()
+	in := func(name string) string { return filepath.Join(root, name) }
+	for _, dir := range []string{"a", "m", "z/sub"} {
+		require.NoError(t, os.MkdirAll(in(dir), 0o700))
+	}
+	require.NoError(t, os.Symlink(in("z/sub"), in("a/link")))
+	for name, links := range map[string]map[string]string{
+		"each in the other's folder": {in("m/one.toml"): in("z/one.toml"), in("z/two.toml"): in("m/two.toml")},
+		"back out of a linked one":   {in("m/three.toml"): in("z/three.toml"), in("m/four.toml"): in("a/link") + "/../four.toml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for link, target := range links {
+				require.NoError(t, os.Symlink(target, link))
+			}
+			for range 50 {
+				done := make(chan error, len(links))
+				for link, target := range links {
+					require.NoError(t, os.WriteFile(target, []byte("model = \"m\"\n"), 0o600))
+					go func() {
+						_, err := config.AddNewSettings(link, "main", false)
+						done <- err
+					}()
+				}
+				require.NoError(t, errors.Join(<-done, <-done))
+			}
+		})
 	}
 }
