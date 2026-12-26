@@ -105,6 +105,9 @@ func (s *State) finishShell(e session.ShellFinished) {
 	if old, ok := s.Item(it.Key); ok {
 		it.Started, it.ShellBytes = old.Started, old.ShellBytes
 	}
+	if e.Cleared {
+		it.Input = InputCleared
+	}
 	switch {
 	case r.Refused != "":
 		it.Tool, it.Detail = ToolFailed, ""

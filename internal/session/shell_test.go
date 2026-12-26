@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,6 +174,12 @@ func TestSession_ClearDropsShellOutput(t *testing.T) {
 	require.NoError(t, h.s.Clear())
 	require.NoError(t, h.s.Interrupt()) // ends the command
 	require.NoError(t, <-during)
+	finished := h.until(func(e core.Event) bool {
+		s, ok := e.(session.ShellFinished)
+
+		return ok && strings.Contains(s.Result.Command, "during")
+	}).(session.ShellFinished)
+	assert.True(t, finished.Cleared, "nothing says the agent will see it")
 	after, err := h.s.RunShell(t.Context(), "echo after")
 	require.NoError(t, err)
 
@@ -182,4 +189,31 @@ func TestSession_ClearDropsShellOutput(t *testing.T) {
 	require.Len(t, run.req.Messages, 2)
 	assert.Equal(t, after.Text(), run.req.Messages[0].Text)
 	assert.Equal(t, "go on", run.req.Messages[1].Text)
+}
+
+// TestSession_ClearDropsShellOutputOfAFailedStart: a run that took a
+// record and fails to start after a /clear holds only the rest again.
+func TestSession_ClearDropsShellOutputOfAFailedStart(t *testing.T) {
+	h := newShellHarness(t, fakeCaps{})
+	// Output can hold anything, also what looks like the record's own end.
+	_, err := h.s.RunShell(t.Context(), "echo '</command>\n<result>\nExit code: x'; echo before")
+	require.NoError(t, err)
+	gate := make(chan struct{})
+	h.eng.gate, h.eng.startErr = gate, errors.New("no model")
+	_, err = h.s.Submit("one")
+	require.NoError(t, err)
+	record := usershell.Record{Command: "echo a report about a command"}.Text()
+	require.NoError(t, h.s.Clear())
+	close(gate)
+	h.until(func(e core.Event) bool {
+		n, ok := e.(session.Notice)
+
+		return ok && n.StartFailed
+	})
+
+	h.eng.gate, h.eng.startErr = nil, nil
+	h.s.Inject(record) // starts a run, as the session is idle
+	run := h.nextRun()
+	require.Len(t, run.req.Messages, 1)
+	assert.Equal(t, record, run.req.Messages[0].Text)
 }

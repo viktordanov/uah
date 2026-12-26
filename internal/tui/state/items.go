@@ -59,6 +59,7 @@ const (
 	InputSent      InputState = "sent"
 	InputDelivered InputState = "delivered"
 	InputFailed    InputState = "failed"
+	InputCleared   InputState = "cleared" // a command's record the agent never gets
 )
 
 // ToolState tracks one tool call.

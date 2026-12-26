@@ -35,11 +35,12 @@ type ShellOutput struct {
 
 // ShellFinished means the command ended, was stopped, or was refused.
 // Result.Record is what the agent gets with the next message, as a user
-// message with the same ID.
+// message with the same ID, unless a clear came first (Cleared).
 type ShellFinished struct {
-	At     time.Time
-	ID     string
-	Result usershell.Result
+	At      time.Time
+	ID      string
+	Result  usershell.Result
+	Cleared bool
 }
 
 func (e ShellStarted) OccurredAt() time.Time  { return e.At }
@@ -92,7 +93,7 @@ func (s *Session) RunShell(ctx context.Context, command string) (usershell.Resul
 // onShell starts a command: the session's interrupt stops it, and so does
 // closing the session.
 func (s *Session) onShell(c cmdShell) shellStart {
-	id := reportIDPrefix + uuid.NewString()
+	id := shellIDPrefix + uuid.NewString()
 	s.shells[id] = c.cancel
 	s.emit(ShellStarted{At: time.Now(), ID: id, Command: c.command})
 
@@ -106,20 +107,19 @@ func (s *Session) onShellDone(id string, res usershell.Result) {
 	delete(s.shells, id)
 	cleared := s.clearedShells[id]
 	delete(s.clearedShells, id)
-	s.emit(ShellFinished{At: time.Now(), ID: id, Result: res})
+	s.emit(ShellFinished{At: time.Now(), ID: id, Result: res, Cleared: cleared})
 	if s.state != StateClosed && !cleared {
 		s.held = append(s.held, core.UserInput{ID: id, Text: res.Text()})
 	}
 }
 
 // dropShellRecords drops the records that wait for the next message, and
-// those of the commands still running, for a clear.
+// those of the commands still running, for a clear. A starting run keeps
+// the ones it took, and they are not held again if it fails.
 func (s *Session) dropShellRecords() {
-	s.held = slices.DeleteFunc(s.held, func(in core.UserInput) bool {
-		_, ok := usershell.Parse(in.Text)
-
-		return ok
-	})
+	isRecord := func(in core.UserInput) bool { return strings.HasPrefix(in.ID, shellIDPrefix) }
+	s.held = slices.DeleteFunc(s.held, isRecord)
+	s.startHeld = slices.DeleteFunc(slices.Clone(s.startHeld), isRecord) // the run holds the original
 	for id := range s.shells {
 		s.clearedShells[id] = true
 	}

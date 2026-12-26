@@ -143,8 +143,8 @@ func (s *Session) loop() { //nolint:gocyclo // a dispatch switch over a closed s
 		case cmdQuestionsGone:
 			s.dropQuestions(m.id)
 		}
+		s.saveHeld() // first: a crash in between must not leave a clear with what it drops
 		s.saveQueue()
-		s.saveHeld()
 	}
 }
 
