@@ -109,7 +109,7 @@ When the server requires OAuth, or its token expires without a refresh token, it
 
 OAuth requests (discovery, registration, the token exchange, and refreshes) follow redirects only within the request's origin too (`oauthClient`), so a 307 or 308 cannot replay a code, refresh token, or client secret to another origin; Codex also refuses cross-origin OAuth discovery redirects. The SDK's other discovery checks, such as refusing private addresses, still apply.
 
-Logins are stored as Codex stores them, under the server's name and a hash of its URL: in the OS keyring (service "uah MCP Credentials", through `github.com/zalando/go-keyring`), or in `~/.uah/mcp-credentials.json` (0600) when `mcp_oauth_credentials_store` is `file`, or `auto` (the default) and the keyring fails. `AuthStatusOf` reports "Bearer token", "OAuth", "Not logged in", or "Unsupported" without starting the server, with at most 5 s of discovery.
+Logins are stored as Codex stores them, under the server's name and a hash of its URL: in the OS keyring (service "uah MCP Credentials", through `github.com/zalando/go-keyring`), or in `~/.uah/mcp-credentials.json` (0600) when `mcp_oauth_credentials_store` is `file`, or `auto` (the default) and the keyring fails. Each change to the file holds its folder’s lock from the read to the write, so uahs that log in or out at once keep each other’s changes. `AuthStatusOf` reports "Bearer token", "OAuth", "Not logged in", or "Unsupported" without starting the server, with at most 5 s of discovery.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="configuration" files="config.go configfile.go approve.go" -->

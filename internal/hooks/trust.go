@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/viktordanov/uah/internal/config/tomledit"
 )
 
 // Why a project hook does not run (TrustState).
@@ -107,11 +110,14 @@ func (t *Trust) Trusted(workspace, command string) bool {
 }
 
 // Allow approves commands as they are now, with the content of any local
-// script they run, and saves the file atomically.
+// script they run, and saves the file atomically. It adds them to what the
+// file holds by then, under the file's lock, so approvals another uah saved
+// since t was read stay.
 func (t *Trust) Allow(workspace string, commands ...string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now().UTC()
+	approved := make(map[string]trustEntry, len(commands))
 	for _, c := range commands {
 		e := trustEntry{Command: c, Workspace: workspace, TrustedAt: now}
 		key := workspaceKey(c, workspace)
@@ -122,14 +128,21 @@ func (t *Trust) Allow(workspace string, commands ...string) error {
 			}
 			e.Script, e.ScriptSHA256, key = script, sum, scriptKey(c, script)
 		}
-		t.entries[key] = e
+		approved[key] = e
 	}
-	data, err := json.MarshalIndent(t.entries, "", "  ")
+	unlock, err := tomledit.Lock(t.path)
+	if err != nil {
+		return err // Lock names the file
+	}
+	defer unlock()
+	saved, err := LoadTrust(t.path)
+	if err != nil {
+		return err
+	}
+	maps.Copy(saved.entries, approved)
+	data, err := json.MarshalIndent(saved.entries, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to encode hook trust: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(t.path), 0o700); err != nil {
-		return fmt.Errorf("failed to create %s: %w", filepath.Dir(t.path), err)
 	}
 	tmp := t.path + ".tmp"
 	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
@@ -138,6 +151,7 @@ func (t *Trust) Allow(workspace string, commands ...string) error {
 	if err := os.Rename(tmp, t.path); err != nil {
 		return fmt.Errorf("failed to save hook trust: %w", err)
 	}
+	t.entries = saved.entries
 
 	return nil
 }
