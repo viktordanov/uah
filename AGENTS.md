@@ -10,6 +10,7 @@ Start with `git status -sb` and the task’s base branch. Preserve existing edit
 | Checkout, engineering and safety rules | [Local rules](docs/ledger/AGENT-RULES.md) and [verification](docs/agents/changes.md) |
 | Starting a build or continuing into a release | [Build caches](docs/ledger/AGENT-RULES.md#build-caches) |
 | Preparing the input for `uah review` | [Write a review brief](docs/agents/skills/review-brief/SKILL.md) |
+| Fixing review findings, or deciding on another round | [Review rounds](docs/ledger/AGENT-RULES.md#review-rounds) |
 | Opening a PR | [Contributing](CONTRIBUTING.md) and the [PR template](.github/pull_request_template.md). Report the checks you ran, failures and any help needed. |
 | Benchmarks, model updates or packaging | [Tools](tools/README.md) and [release guide](docs/releasing.md) |
 

@@ -31,6 +31,15 @@ Keep the caches through any planned publication. Rerun the [release checks](../r
 
 ## Isolation
 
+## Review rounds
+
+Review a change in at most three rounds, unless the owner’s brief sets another number. One round is a review, by `uah review` or by an agent, and the fixes for what it found.
+
+1. In the first round, review the whole change. Fix each P0 and P1 finding that you can reproduce, and keep the reproduction as a test.
+2. In later rounds, review only the fixes, with the last reviewed commit as `--base`.
+3. Stop after the first round without a reproduced P0 or P1, and after the last round in any case.
+4. Report what is still open to the owner: each finding, how to reproduce it and what you suggest. Hand the lead small P2 and P3 findings for [Bugs](BUGS.md). None of them justifies another round.
+
 - Set `UAH_HOME=<scratch>/home-<job>` on each uah invocation only. Prefix scratch names with the job name, synthetic data and a disposable home. Real model calls are small probes unless the brief approves more. Past benchmark or data access does not carry over.
 - Keep out of the owner’s sessions, transcripts, credentials, keychain and private harness homes. An explicitly approved data sample is read-only and limited to the agreed purpose. Never drive the desktop or send OS input. Use in-process tests or a disposable terminal.
 - Signal only your own processes. Clean only your own temporary files and build caches after use. Preserve shared caches, dependencies, session history and unique evidence.
