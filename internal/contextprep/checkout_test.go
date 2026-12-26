@@ -14,8 +14,11 @@ import (
 
 // TestCurrentCheckout_AsksGitOnlyWhenARepositoryIsNear: a plain folder has
 // no checkout, and finding that out starts no process. A folder below a
-// repository, a link into one, and one that GIT_DIR names still ask git.
+// repository, a link into one, a Git directory that is its own work tree,
+// and one that GIT_DIR names still ask git.
 func TestCurrentCheckout_AsksGitOnlyWhenARepositoryIsNear(t *testing.T) {
+	t.Setenv("GIT_DIR", "") // restores it at the end
+	require.NoError(t, os.Unsetenv("GIT_DIR"))
 	git, err := exec.LookPath("git")
 	require.NoError(t, err)
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -25,8 +28,15 @@ func TestCurrentCheckout_AsksGitOnlyWhenARepositoryIsNear(t *testing.T) {
 	require.NoError(t, os.MkdirAll(plain, 0o700))
 	require.NoError(t, os.MkdirAll(below, 0o700))
 	require.NoError(t, os.Symlink(below, link))
-	out, err := exec.CommandContext(t.Context(), git, "init", "-q", "-b", "main", repo).CombinedOutput()
-	require.NoError(t, err, string(out))
+	// Git finds the work tree of a Git directory that names itself as one.
+	itself := filepath.Join(root, "itself")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main", repo}, {"init", "-q", "--bare", "-b", "main", itself},
+		{"-C", itself, "config", "core.bare", "false"}, {"-C", itself, "config", "core.worktree", "."},
+	} {
+		out, err := exec.CommandContext(t.Context(), git, args...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
 
 	// This git notes each start and then does the real one's work.
 	bin, calls := filepath.Join(root, "bin"), filepath.Join(root, "calls")
@@ -42,6 +52,7 @@ func TestCurrentCheckout_AsksGitOnlyWhenARepositoryIsNear(t *testing.T) {
 		want := contextprep.Checkout{Workspace: workspace, Root: repo, GitDir: filepath.Join(repo, ".git"), Branch: "main"}
 		assert.Equal(t, want, contextprep.CurrentCheckout(t.Context(), workspace))
 	}
+	assert.Equal(t, contextprep.Checkout{Workspace: itself, Root: itself, GitDir: itself, Branch: "main"}, contextprep.CurrentCheckout(t.Context(), itself))
 
 	t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
 	assert.Equal(t, "main", contextprep.CurrentCheckout(t.Context(), plain).Branch)
