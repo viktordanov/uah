@@ -7,8 +7,8 @@
     "I just noticed values with an inline `;` comment are parsed wrong: `port = 8080 ; public port` makes `check` fail with 'not an integer', while `#` comments work. Fix that (a `;` with no whitespace before it, like `a;b`, is still part of the value) and make sure `migrate` keeps those comments on the lines it rewrites. Add tests.",
     "Last thing: update the README to document `lint` and `migrate` (including `--dry-run`), the deprecated keys, what each command prints, and the exit statuses of every command."
   ],
-  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-py-ini-migrate/repo/.\" . && mv README.fixture.md README.md && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-py-ini-migrate' && git tag e6-base",
-  "solution_script": "cp -R \"$TASK_DIR/../chat-py-ini-migrate/solution/.\" . && mv README.fixture.md README.md",
+  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-py-ini-migrate/repo/.\" . && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-py-ini-migrate' && git tag e6-base",
+  "solution_script": "cp -R \"$TASK_DIR/../chat-py-ini-migrate/solution/.\" .",
   "check": "python3 -I \"$TASK_DIR/../../e6/check.py\" e6-ini",
   "timeout": "45m",
   "check_timeout": "5m",

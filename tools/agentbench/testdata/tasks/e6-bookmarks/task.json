@@ -7,8 +7,8 @@
     "I don't think the store is safe for concurrent requests, and net/http serves each request on its own goroutine. Make it safe and add a test that hits the API from several goroutines at once; `go test -race ./...` must pass.",
     "Last one: update the API section of the README for everything we changed in this session (the new query parameters, the name field and the title fallback, DELETE, and the error cases)."
   ],
-  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-go-bookmarks/repo/.\" . && mv README.fixture.md README.md && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-go-bookmarks' && git tag e6-base",
-  "solution_script": "cp -R \"$TASK_DIR/../chat-go-bookmarks/solution/.\" . && mv README.fixture.md README.md",
+  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-go-bookmarks/repo/.\" . && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-go-bookmarks' && git tag e6-base",
+  "solution_script": "cp -R \"$TASK_DIR/../chat-go-bookmarks/solution/.\" .",
   "check": "python3 -I \"$TASK_DIR/../../e6/check.py\" e6-bookmarks",
   "timeout": "45m",
   "check_timeout": "5m",

@@ -8,8 +8,8 @@
     "Add a `jobq stats` command (with the same --store flag as the others) that prints the number of jobs in each state as one JSON object of exactly this shape: {\"pending\":N,\"running\":N,\"done\":N,\"dead\":N}. Add tests.",
     "Update the README for everything this session changed: the --max-attempts and --max-backoff flags, the exponential backoff, the dead-letter state, and the stats command."
   ],
-  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-go-jobqueue/repo/.\" . && mv README.fixture.md README.md && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-go-jobqueue' && git tag e6-base",
-  "solution_script": "cp -R \"$TASK_DIR/../chat-go-jobqueue/solution/.\" . && mv README.fixture.md README.md",
+  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-go-jobqueue/repo/.\" . && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-go-jobqueue' && git tag e6-base",
+  "solution_script": "cp -R \"$TASK_DIR/../chat-go-jobqueue/solution/.\" .",
   "check": "python3 -I \"$TASK_DIR/../../e6/check.py\" e6-jobqueue",
   "check_timeout": "5m",
   "timeout": "60m",
