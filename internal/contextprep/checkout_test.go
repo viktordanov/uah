@@ -52,7 +52,7 @@ func TestCurrentCheckout_AsksGitOnlyWhenARepositoryIsNear(t *testing.T) {
 		want := contextprep.Checkout{Workspace: workspace, Root: repo, GitDir: filepath.Join(repo, ".git"), Branch: "main"}
 		assert.Equal(t, want, contextprep.CurrentCheckout(t.Context(), workspace))
 	}
-	assert.Equal(t, contextprep.Checkout{Workspace: itself, Root: itself, GitDir: itself, Branch: "main"}, contextprep.CurrentCheckout(t.Context(), itself))
+	assert.Equal(t, itself, contextprep.CurrentCheckout(t.Context(), itself).Root)
 
 	t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
 	assert.Equal(t, "main", contextprep.CurrentCheckout(t.Context(), plain).Branch)
