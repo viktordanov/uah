@@ -337,22 +337,11 @@ func (s *saving) Token() (*oauth2.Token, error) {
 // Recheck the store only on refresh, never on a normal authorized call.
 // The caller holds both locks through publication of s.creds.
 func (s *saving) saveRefresh(t *oauth2.Token) error {
-	current, err := s.store.Load(s.creds.ServerName, s.creds.ServerURL)
-	if errors.Is(err, ErrNoCredentials) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !sameLogin(current, s.creds) {
-		return nil
-	}
 	next := s.creds.withToken(t)
-	if err := s.store.Save(next); err != nil {
-		return err
+	replaced, err := s.store.Replace(s.creds, next)
+	if replaced {
+		s.creds = next
 	}
 
-	s.creds = next
-
-	return nil
+	return err // the store's own error
 }

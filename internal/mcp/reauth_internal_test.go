@@ -194,13 +194,11 @@ type checkingSave struct {
 	check func()
 }
 
-func (s checkingSave) Save(c Credentials) error {
-	if err := s.CredentialStore.Save(c); err != nil {
-		return err
-	}
+func (s checkingSave) Replace(old, next Credentials) (bool, error) {
+	replaced, err := s.CredentialStore.Replace(old, next)
 	s.check()
 
-	return nil
+	return replaced, err
 }
 
 func TestLoginCheckDuringSave(t *testing.T) {

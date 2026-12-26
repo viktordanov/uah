@@ -13,7 +13,8 @@ import (
 )
 
 // TestFileStore_ParallelLogins: several uahs, each with its own store on
-// one file, log in and out at once, and no login or logout is undone.
+// one file, log in, log out and refresh a login at once, and no login or
+// logout is undone.
 func TestFileStore_ParallelLogins(t *testing.T) {
 	t.Parallel()
 	const uahs = 24
@@ -33,6 +34,12 @@ func TestFileStore_ParallelLogins(t *testing.T) {
 			gone, err := (&mcp.FileStore{Path: file}).Delete(c.ServerName, c.ServerURL)
 			assert.NoError(t, err)
 			assert.True(t, gone, c.ServerName)
+		})
+		wg.Go(func() { // a refresh of the login that another uah ends
+			next := creds("old", i)
+			next.AccessToken = "refreshed"
+			_, err := (&mcp.FileStore{Path: file}).Replace(creds("old", i), next)
+			assert.NoError(t, err)
 		})
 	}
 	wg.Wait()
