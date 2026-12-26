@@ -51,9 +51,9 @@ jobs:
       - name: Benchmarks
         run: go test -run '^$' -bench . -benchtime 1x ./internal/tui/render/...
 
-  # slow runs, in full, each package with a test that -short skips, but
-  # the agentbench dry run (agentbench.yml); then, without the race detector,
-  # the tests that skip under it.
+  # slow runs the tests that -short skips, but the agentbench dry run
+  # (agentbench.yml); the test job runs the rest of their packages. Then,
+  # without the race detector, it runs the tests that skip under it.
   slow:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -64,6 +64,10 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # Its own cache: a job that compiles less must not save the test job's.
+          cache-dependency-path: |
+            go.mod
+            .github/workflows/ci.yml
       - name: Install bubblewrap
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Enable unprivileged user namespaces
@@ -76,9 +80,14 @@ jobs:
         env:
           UAH_REQUIRE_BWRAP: "1"
         run: |
-          packages=$(grep -rl --include='*_test.go' --exclude='*_darwin_test.go' --exclude-dir=testdata 'testing.Short()' . | xargs -n1 dirname | sort -u)
-          echo "$packages"
-          go test -race -skip '^TestTasksValid$' $packages
+          set -o pipefail
+          files=$(grep -rl --include='*_test.go' --exclude='*_darwin_test.go' --exclude-dir=testdata 'testing.Short()' .)
+          packages=$(dirname $files | sort -u)
+          # A helper that calls testing.Short() names no test to run here.
+          tests=$(awk '/^func /{name = $2; sub(/\(.*/, "", name)}
+            /testing\.Short\(\)/{if (name !~ /^Test/) {print FILENAME ": call testing.Short() in the test itself" > "/dev/stderr"; exit 1}; print name}' $files | sort -u | paste -sd '|' -)
+          echo "$tests"
+          go test -race -run "^($tests)\$" -skip '^TestTasksValid$' $packages
       # The performance ceilings and the Markdown renderer's every-prefix
       # tests skip under the race detector.
       - name: Test without the race detector
@@ -103,6 +112,10 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # Its own cache, as in slow: this one holds no race builds.
+          cache-dependency-path: |
+            go.mod
+            .golangci.yml
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
