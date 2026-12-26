@@ -2,6 +2,7 @@ package embedded_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -150,15 +151,18 @@ func TestPreparedContextAfterToolBatch(t *testing.T) {
 			waitInput()
 			ev.until("clear completed", isA[engine.Compacted])
 			require.Len(t, e.llm.Requests(), 1)
+			// The second first: it goes out as soon as the first is taken back.
+			withdrawn := map[string][]int{"withdraw first": {0}, "withdraw last": {1}, "withdraw both": {1, 0}}[action]
+			for _, i := range withdrawn {
+				taken, err := s.Withdraw(ids[i])
+				require.NoError(t, err)
+				require.True(t, taken)
+			}
 			var want []string
 			for i, text := range []string{"first", "second"} {
-				if action == "withdraw both" || i == 0 && action == "withdraw first" || i == 1 && action == "withdraw last" {
-					taken, err := s.Withdraw(ids[i])
-					require.NoError(t, err)
-					require.True(t, taken)
-					continue
+				if !slices.Contains(withdrawn, i) {
+					want = append(want, text)
 				}
-				want = append(want, text)
 			}
 			if action == "interrupt" {
 				require.NoError(t, s.Interrupt())

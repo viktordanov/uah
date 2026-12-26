@@ -25,7 +25,7 @@ func TestSession_InjectIntoTheLiveRun(t *testing.T) {
 			h := newHarness(t, fakeCaps{LiveInput: true})
 			_, err := h.s.Submit("go")
 			require.NoError(t, err)
-			r := <-h.eng.started
+			r := h.nextRun()
 			r.unread = tc.unread
 			h.until(isType[core.UserMessage])
 

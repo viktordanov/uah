@@ -210,16 +210,24 @@ func (h *harness) until(match func(core.Event) bool) core.Event {
 	}
 }
 
+// nextRun is the next run, once the session has it: until then the session
+// holds back a change, and a message for after a tool call.
 func (h *harness) nextRun() *fakeRun {
 	h.t.Helper()
+	timeout := time.After(5 * time.Second)
 	select {
 	case r := <-h.eng.started:
-		return r
-	case <-time.After(5 * time.Second):
+		select {
+		case <-r.opts.Started:
+			return r
+		case <-timeout:
+			h.t.Fatal("the session never took the run that started")
+		}
+	case <-timeout:
 		h.t.Fatal("no run started")
-
-		return nil
 	}
+
+	return nil
 }
 
 func isType[T core.Event](e core.Event) bool { _, ok := e.(T); return ok }
