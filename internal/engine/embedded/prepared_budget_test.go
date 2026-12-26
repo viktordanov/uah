@@ -15,6 +15,8 @@ import (
 // A repeated target gets its own current read. It must leave the
 // historical budget to other scopes, including descendants.
 func TestPreparedContextHistoryRuleBudget(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"new", "existing", "initially clipped", "shared parent", "alias", "hard link", "missing", "unreadable", "failed scan"} {
 		t.Run(action, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"})
@@ -89,6 +91,8 @@ func TestPreparedContextHistoryRuleBudget(t *testing.T) {
 // A small user task can have a large resource or hook result. On reopen,
 // discover only its own paths even when the file appeared after submit.
 func TestPreparedContextAttachedTaskReplay(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"hook", "MCP", "both"} {
 		t.Run(action, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"})

@@ -12,6 +12,8 @@ import (
 )
 
 func TestScope_Tools(t *testing.T) {
+	t.Parallel()
+
 	var none *scope
 	assert.True(t, none.offers("Bash"), "no scope offers every tool")
 	assert.Equal(t, []string{"x"}, none.disallow([]string{"x"}, []string{"spawn_agent"}))
@@ -31,6 +33,8 @@ func TestScope_Tools(t *testing.T) {
 }
 
 func TestScope_Approves(t *testing.T) {
+	t.Parallel()
+
 	s := newScope(engine.Scope{Approve: []string{"git diff", "apply_patch", "mcp__gh__get_issue", "rm -rf *"}})
 	for cmd, want := range map[string]bool{
 		"git diff --stat":           true,
@@ -49,6 +53,8 @@ func TestScope_Approves(t *testing.T) {
 }
 
 func TestScope_Ask(t *testing.T) {
+	t.Parallel()
+
 	s := newScope(engine.Scope{Approve: []string{"curl"}})
 	mode := approval.ModeWorkspace
 	asked := 0

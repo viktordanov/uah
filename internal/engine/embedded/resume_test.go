@@ -13,6 +13,8 @@ import (
 )
 
 func TestCheckpointRequestEqualsFullReplay(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Commands: []string{"echo ran >> checkpoint-once"}}, fakellm.Reply{Commands: []string{"echo recent"}}, fakellm.Reply{Text: "before"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "next"})
 	hits := embedded.WatchCheckpointRestores(t, e.Workspace)
 	fresh := func() *embedded.Engine {
@@ -69,6 +71,8 @@ func TestCheckpointRequestEqualsFullReplay(t *testing.T) {
 }
 
 func TestCheckpointRecompactionPreservesOriginalBoundaries(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "answer one"}, fakellm.Reply{Text: "ONE"}, fakellm.Reply{Text: "answer two"}, fakellm.Reply{Text: "TWO"}, fakellm.Reply{Text: "answer three"}, fakellm.Reply{Text: "answer four"})
 	hits := embedded.WatchCheckpointRestores(t, e.Workspace)
 	s, ev := e.open(t, e.compacting(0), "")
@@ -96,6 +100,8 @@ func TestCheckpointRecompactionPreservesOriginalBoundaries(t *testing.T) {
 }
 
 func TestCheckpointChangedAfterStoreOpen(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "before"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "after"})
 	eng := e.compacting(0)
 	s, ev := e.open(t, eng, "")

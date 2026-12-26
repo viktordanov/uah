@@ -220,6 +220,8 @@ func TestPatchRulesTruncatedInclude(t *testing.T) {
 }
 
 func TestPatchRulesWorkspaceHiddenPolicy(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	write := func(name, text string) {
 		t.Helper()

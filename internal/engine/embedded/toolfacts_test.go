@@ -39,6 +39,8 @@ func latestLedger(t *testing.T, e *env, id string) string {
 // Both modes use a summary that omits everything. The first summary
 // attempt fails, then the run compacts repeatedly, including after resume.
 func TestEmbedded_ToolFactsAcrossCompactions(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range []struct {
 		name            string
 		percent, cycles int
@@ -107,6 +109,8 @@ func TestEmbedded_ToolFactsAcrossCompactions(t *testing.T) {
 }
 
 func TestEmbedded_ToolFactsRewindAndSuccessfulRerun(t *testing.T) {
+	t.Parallel()
+
 	check := fakellm.Reply{Commands: []string{"test -f fixed"}}
 	e := newEnv(t, check, fakellm.Reply{Text: "broken"},
 		fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "pending"},
@@ -132,6 +136,8 @@ func TestEmbedded_ToolFactsRewindAndSuccessfulRerun(t *testing.T) {
 }
 
 func TestEmbedded_ToolFactsAppliedPatchesOnly(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{{Name: "apply_patch", Custom: true, Args: "*** Begin Patch\n*** Add File: ok.go\n+one\n+two\n*** End Patch"}}},
 		fakellm.Reply{Calls: []fakellm.Call{{Name: "apply_patch", Custom: true, Args: "*** Begin Patch\n*** Delete File: missing.go\n*** End Patch"}}},
@@ -155,8 +161,10 @@ func (factModes) Mode(string) (persistent.Mode, bool) {
 func (factModes) Fallback(string) string { return "high" }
 
 func TestEmbedded_ToolFactsBackgroundNotificationInPersistentRun(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
-		shellCall("Bash", `{"command":"sleep 0.3; echo LateCodec; exit 9","background":true}`),
+		shellCall("Bash", `{"command":"`+untilReleased("echo LateCodec; exit 9")+`","background":true}`),
 		fakellm.Reply{Text: "started"}, fakellm.Reply{Text: "woken"},
 		fakellm.Reply{Text: "omitted"}, fakellm.Reply{Text: "done"},
 	)
@@ -167,6 +175,7 @@ func TestEmbedded_ToolFactsBackgroundNotificationInPersistentRun(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	ev := &events{t: t, s: s}
 	ask(t, s, ev, "start")
+	e.release(t)
 	require.Equal(t, "woken", ev.finished().Answer)
 	ev.idle()
 	require.NoError(t, s.Compact())
@@ -182,6 +191,8 @@ func TestEmbedded_ToolFactsBackgroundNotificationInPersistentRun(t *testing.T) {
 // while the summarizer is held. A steer joins that summary with the
 // late result in its request. The next compaction can cover those bytes. They must not stop automatic compaction after the first summary.
 func TestEmbedded_ToolFactsLateDuringAutomaticSummary(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t,
 		fakellm.Reply{InputTokens: 9500, Commands: []string{"i=0; while [ ! -f release ] && [ $i -lt 100 ]; do i=$((i+1)); sleep 0.05; done; printf '%10000s' x; echo LateResult; exit 5"}},
@@ -213,6 +224,8 @@ func TestEmbedded_ToolFactsLateDuringAutomaticSummary(t *testing.T) {
 }
 
 func TestEmbedded_ToolFactsEditAcrossWorkspaces(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{{Name: "apply_patch", Custom: true, Args: "*** Begin Patch\n*** Add File: src/main.go\n+one\n*** End Patch"}}},
 		fakellm.Reply{Text: "patched"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "done"},

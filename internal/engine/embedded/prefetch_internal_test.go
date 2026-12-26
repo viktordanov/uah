@@ -89,6 +89,8 @@ func translate(t *testing.T, r tool.Registry, call llm.ToolCall) string {
 // each decided once, before Translate, and that Translate takes that
 // decision.
 func TestPrefetcher_DecidesOnce(t *testing.T) {
+	t.Parallel()
+
 	p, r, decided := newTestPrefetcher(t.Context())
 	a, b := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "a"}, llm.ToolCall{CallID: "2", Name: "gated", Arguments: "b"}
 	storeResponse(p, a, b, llm.ToolCall{CallID: "3", Name: "other"})
@@ -102,6 +104,8 @@ func TestPrefetcher_DecidesOnce(t *testing.T) {
 // decides only its last call, the one the coordinator keeps, so no
 // prompt opens for a call that never runs.
 func TestPrefetcher_RepeatedCallID(t *testing.T) {
+	t.Parallel()
+
 	p, r, decided := newTestPrefetcher(t.Context())
 	first, last := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "wait"}, llm.ToolCall{CallID: "1", Name: "gated", Arguments: "b"}
 	storeResponse(p, first, last)
@@ -114,6 +118,8 @@ func TestPrefetcher_RepeatedCallID(t *testing.T) {
 // such as one a resumed session left untranslated, or one whose arguments
 // differ from the stored call's, is decided in Translate.
 func TestPrefetcher_FallsBack(t *testing.T) {
+	t.Parallel()
+
 	p, r, decided := newTestPrefetcher(t.Context())
 
 	assert.Equal(t, "decided a", translate(t, r, llm.ToolCall{CallID: "1", Name: "gated", Arguments: "a"}))
@@ -127,6 +133,8 @@ func TestPrefetcher_FallsBack(t *testing.T) {
 // TestPrefetcher_DropsStale pins that the next stored response cancels the
 // decisions no Translate took, and that a panic refuses its call.
 func TestPrefetcher_DropsStale(t *testing.T) {
+	t.Parallel()
+
 	p, r, _ := newTestPrefetcher(t.Context())
 	storeResponse(p, llm.ToolCall{CallID: "1", Name: "gated", Arguments: "wait"})
 	stale := p.pending["1"]
@@ -140,6 +148,8 @@ func TestPrefetcher_DropsStale(t *testing.T) {
 // TestPrefetcher_StopEndsDecisions pins that ending the prefetcher's
 // context, as an interrupt does, ends the decisions in progress.
 func TestPrefetcher_StopEndsDecisions(t *testing.T) {
+	t.Parallel()
+
 	ctx, stop := context.WithCancel(t.Context())
 	p, r, _ := newTestPrefetcher(ctx)
 	call := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "wait"}
@@ -150,6 +160,8 @@ func TestPrefetcher_StopEndsDecisions(t *testing.T) {
 }
 
 func TestPrefetcherRestoredDesktop(t *testing.T) {
+	t.Parallel()
+
 	var decisions atomic.Int32
 	registry := gateRegistry{gate: countingGate{decided: &decisions}}
 	restored := []operation.Operation{{ID: "image", Status: operation.StatusAwaiting}, {ID: "finished", Status: operation.StatusCompleted}}
@@ -168,6 +180,8 @@ func TestPrefetcherRestoredDesktop(t *testing.T) {
 }
 
 func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
+	t.Parallel()
+
 	p, registry, decided := newTestPrefetcher(t.Context())
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
 		Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(`{"op":"computer_use"}`),

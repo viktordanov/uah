@@ -16,6 +16,8 @@ import (
 // after the one before it, and the body is otherwise byte for byte the
 // runner's, spacing and key order included.
 func TestInsertSearches(t *testing.T) {
+	t.Parallel()
+
 	body := `{"model":"m", "input" : [ {"role":"user","content":"hi"},` + "\n" +
 		`{"id":"rs_1","type":"reasoning"} ,{"type":"message","id":"msg_1"}],"tools":[{"type":"web_search"}]}`
 	a := `{"type":"web_search_call","id":"ws_a"}`
@@ -44,6 +46,8 @@ func TestInsertSearches(t *testing.T) {
 // TestSearchLogApply: a body that gets no search stays byte for byte the
 // same, and one that gets them has them before their anchors.
 func TestSearchLogApply(t *testing.T) {
+	t.Parallel()
+
 	body := []byte(`{"input":[{"type":"message","id":"msg_1"}]}`)
 	assert.Equal(t, body, (&searchLog{}).apply(body), "no searches recorded")
 	other := &searchLog{records: []searchRecord{{Before: "msg_9", Item: []byte(`{"id":"ws"}`)}}}
@@ -55,6 +59,8 @@ func TestSearchLogApply(t *testing.T) {
 // TestRewriteBodyNoSearches: with no search recorded, a turn's request
 // goes out as it is, its body not read; with one, the body has it.
 func TestRewriteBodyNoSearches(t *testing.T) {
+	t.Parallel()
+
 	body := `{"input":[{"type":"message","id":"msg_1"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/responses", strings.NewReader(body))
 	got, err := (&modelCall{log: &searchLog{}}).rewriteBody(req)

@@ -18,6 +18,7 @@ import (
 // A fork is self contained even when the parent goes away. Compare the
 // input bytes to the old complete-copy path at exactly the same call.
 func TestCheckpointBoundsTheFork(t *testing.T) {
+	t.Parallel()
 	for _, keep := range []int{0, 1, -1} {
 		t.Run(fmt.Sprintf("keep=%d", keep), func(t *testing.T) {
 			command := "echo recent"
@@ -88,6 +89,7 @@ func TestCheckpointBoundsTheFork(t *testing.T) {
 }
 
 func TestCheckpointForkAfterRewindingPastClear(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Text: "abandoned"},
 		fakellm.Reply{Commands: []string{"echo fork"}}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "child"})
 	eng := e.compacting(0)
@@ -113,6 +115,7 @@ func TestCheckpointForkAfterRewindingPastClear(t *testing.T) {
 // the child's first task must hold only the parent's pending input. Reopen
 // after the cut, before a session can reinsert the held messages.
 func TestCheckpointForkRewindKeepsInheritedSummary(t *testing.T) {
+	t.Parallel()
 	for _, updates := range []bool{false, true} {
 		t.Run(fmt.Sprintf("effort_updates=%t", updates), func(t *testing.T) {
 			e := newEnv(t,

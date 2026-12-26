@@ -47,6 +47,8 @@ func statusBoundary(t *testing.T, log []byte, want operation.Status) int {
 }
 
 func TestCheckpointCrashAfterPersistingACommandResult(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Commands: []string{"echo once >> crash-counter; echo recovered-output"}}, fakellm.Reply{Text: "done"})
 	hits := embedded.WatchCheckpointRestores(t, e.Workspace)
 	s, ev := e.open(t, e.compacting(0), "")
@@ -84,6 +86,8 @@ func TestCheckpointCrashAfterPersistingACommandResult(t *testing.T) {
 }
 
 func TestCheckpointRetainsGoalAndPastedImageReferences(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Text: "understood", Gate: gate}, fakellm.Reply{Text: "square"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "after"}, fakellm.Reply{Text: "resumed"})
 	dir := filepath.Join(e.StateDir, "sessions")

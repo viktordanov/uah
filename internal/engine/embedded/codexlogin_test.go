@@ -94,6 +94,8 @@ func (c *codexLogin) run(t *testing.T, eng engine.Engine) (core.Result, string) 
 // once, as after the login expired while the session was open (GitHub #1);
 // the engine refreshes it and sends the request again.
 func TestEmbedded_CodexRenewsARejectedLogin(t *testing.T) {
+	t.Parallel()
+
 	old := accessToken(time.Now().Add(24*time.Hour), 1)
 	c := newCodexLogin(t, old, fakellm.Reply{Fail: http.StatusUnauthorized, FailBody: `{"detail":"token expired"}`}, fakellm.Reply{Text: "hello"})
 	eng := embedded.New(embedded.Config{StateDir: c.StateDir, Provider: codexauth.Provider, Getenv: c.getenv})
@@ -111,6 +113,8 @@ func TestEmbedded_CodexRenewsARejectedLogin(t *testing.T) {
 // TestEmbedded_RefreshesAnExpiredCodexLoginBeforeTheRun: uagent's
 // preflight blocks an expired token, so the engine refreshes it first.
 func TestEmbedded_RefreshesAnExpiredCodexLoginBeforeTheRun(t *testing.T) {
+	t.Parallel()
+
 	c := newCodexLogin(t, accessToken(time.Now().Add(-time.Hour), 1), fakellm.Reply{Text: "hello"})
 	result, errs := c.run(t, embedded.New(embedded.Config{StateDir: c.StateDir, Provider: codexauth.Provider, Getenv: c.getenv}))
 	assert.Equal(t, core.StatusOK, result.Status, errs)
@@ -122,6 +126,8 @@ func TestEmbedded_RefreshesAnExpiredCodexLoginBeforeTheRun(t *testing.T) {
 // TestEmbedded_CodexCompressesItsRequests: the openai-codex client sends
 // its bodies compressed with zstd, as Codex does.
 func TestEmbedded_CodexCompressesItsRequests(t *testing.T) {
+	t.Parallel()
+
 	c := newCodexLogin(t, accessToken(time.Now().Add(24*time.Hour), 1), fakellm.Reply{Text: "hello"})
 	result, errs := c.run(t, embedded.New(embedded.Config{StateDir: c.StateDir, Provider: codexauth.Provider, Getenv: c.getenv}))
 	assert.Equal(t, core.StatusOK, result.Status, errs)
@@ -134,6 +140,8 @@ func TestEmbedded_CodexCompressesItsRequests(t *testing.T) {
 // run's answers carry goes with each later request of the run, and the
 // next run starts without one, as Codex replays it within a turn.
 func TestEmbedded_CodexReplaysTheTurnState(t *testing.T) {
+	t.Parallel()
+
 	c := newCodexLogin(t, accessToken(time.Now().Add(24*time.Hour), 1),
 		fakellm.Reply{Commands: []string{"echo one"}, TurnState: "ts-1"},
 		fakellm.Reply{Commands: []string{"echo two"}, TurnState: "ts-2"},
@@ -163,6 +171,8 @@ func TestEmbedded_CodexReplaysTheTurnState(t *testing.T) {
 
 // TestEmbedded_CodexLoginThatCannotBeRefreshed says to sign in again.
 func TestEmbedded_CodexLoginThatCannotBeRefreshed(t *testing.T) {
+	t.Parallel()
+
 	c := newCodexLogin(t, accessToken(time.Now().Add(24*time.Hour), 1), fakellm.Reply{Fail: http.StatusUnauthorized})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

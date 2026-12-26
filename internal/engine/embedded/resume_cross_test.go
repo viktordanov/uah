@@ -147,6 +147,8 @@ func crossDisabledSteer(t *testing.T, e *env, s *session.Session, ev *events) {
 }
 
 func TestCheckpointPreparedDiscovery(t *testing.T) {
+	t.Parallel()
+
 	for _, position := range []string{"covered", "tail"} {
 		t.Run(position, func(t *testing.T) {
 			e := newEnv(t)
@@ -224,6 +226,8 @@ func TestCheckpointPreparedDiscovery(t *testing.T) {
 // The covered prefix has two versions of one scope. Its raw developer
 // count differs from the projected count when the live clear is built.
 func TestCheckpointPreparedLiveTransition(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"mode", "clear", "disabled-clear"} {
 		t.Run(action, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "second"},

@@ -10,6 +10,8 @@ import (
 // TestReviewCommandMarksDroppedOutput: output past the cap ends with a
 // marker, so the reviewer never takes the kept bytes for the whole output.
 func TestReviewCommandMarksDroppedOutput(t *testing.T) {
+	t.Parallel()
+
 	out, exit, err := runReviewCommand(t.Context(), reviewShell, "head -c 1048577 /dev/zero | tr '\\0' a", t.TempDir())
 	require.NoError(t, err)
 	require.Zero(t, exit)

@@ -28,6 +28,8 @@ func writeSkill(t *testing.T, root, name, description string) {
 // TestEmbedded_CodexSkills offers skills from Codex's places: the project's
 // .agents/skills wins over $CODEX_HOME/skills for the same name.
 func TestEmbedded_CodexSkills(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "ok"})
 	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "release", "Cut a release from the project")
 	writeSkill(t, filepath.Join(e.CodexHome, "skills"), "release", "The user's release steps")
@@ -49,6 +51,8 @@ func TestEmbedded_CodexSkills(t *testing.T) {
 // ~/.uah/skills/.system, after every other folder: a skill of the same
 // name elsewhere replaces one.
 func TestEmbedded_SystemSkills(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "ok"})
 	s, ev := e.open(t, e.embedded(), "")
 	_, err := s.Submit("hi")
@@ -79,6 +83,8 @@ func TestEmbedded_SystemSkills(t *testing.T) {
 // workspace may load, for the "$" menu, a name in a more specific root
 // first; none with skills off or a policy that refuses SkillUse.
 func TestEmbedded_SkillsListsTheMenu(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t)
 	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "release", "Cut a release from the project")
 	writeSkill(t, filepath.Join(e.CodexHome, "skills"), "release", "The user's release steps")
@@ -109,6 +115,8 @@ func TestEmbedded_SkillsListsTheMenu(t *testing.T) {
 // next run keeps the skill in its history without loading it again, and
 // [tui] skill_mentions = false loads none.
 func TestEmbedded_SkillMentionLoadsTheSkill(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "ok"}, fakellm.Reply{Text: "ok"})
 	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "release", "Cut a release")
 	s, ev := e.open(t, e.embedded(), "")

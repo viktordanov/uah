@@ -58,6 +58,8 @@ func noticeWith(text string) func(core.Event) bool {
 // the session with one notice, and a later command writes there in the
 // sandbox, with the sandbox note naming it.
 func TestGrant_SiblingWorktreeInAutoMode(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	var bar string
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, permission: approval.ModeAuto, autoReview: true}, func(ws, outside string) []fakellm.Reply {
@@ -87,6 +89,8 @@ func TestGrant_SiblingWorktreeInAutoMode(t *testing.T) {
 // names a path in a linked worktree grants the worktree and runs in the
 // sandbox, without a review.
 func TestGrant_EscalatedCommandIntoSiblingWorktree(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	var bar string
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, permission: approval.ModeAuto, autoReview: true}, func(ws, outside string) []fakellm.Reply {
@@ -157,6 +161,8 @@ func TestGrant_NotForOtherDirectories(t *testing.T) {
 // later command writes there in the sandbox, and a later patch there asks
 // no one.
 func TestGrant_WorkspaceModeOffersTheDirectory(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	var plain string
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, interactive: true}, func(_, outside string) []fakellm.Reply {
@@ -188,6 +194,8 @@ func TestGrant_WorkspaceModeOffersTheDirectory(t *testing.T) {
 // the one patch and grants nothing, so a later command still cannot write
 // there.
 func TestGrant_AutoReviewerNeverGrants(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	var plain string
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, permission: approval.ModeAuto, autoReview: true}, func(_, outside string) []fakellm.Reply {
@@ -214,6 +222,8 @@ func TestGrant_AutoReviewerNeverGrants(t *testing.T) {
 // patch grants nothing; a later patch elsewhere in the worktree grants it,
 // and the rule still refuses its path.
 func TestGrant_ForbidRuleWins(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	var bar string
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, permission: approval.ModeAuto, rules: func(string) []rules.Rule {
@@ -242,6 +252,8 @@ func TestGrant_ForbidRuleWins(t *testing.T) {
 // granted, so its escalation stays one and a later command cannot write
 // either.
 func TestGrant_NotForForbiddenOrProtected(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	var bar, nested string
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, rules: func(string) []rules.Rule {
@@ -282,6 +294,8 @@ func skipWithoutSandbox(t *testing.T) {
 // through a symlink, or in another case, refuses a patch that names the
 // same file by its own path.
 func TestPatch_ForbidRuleInAnotherSpelling(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, rules: func(ws string) []rules.Rule {
 		return []rules.Rule{{Pattern: [][]string{{"apply_patch"}, {filepath.Join(ws, "link", "secret.txt")}}, Decision: rules.Forbidden}}
@@ -302,6 +316,8 @@ func TestPatch_ForbidRuleInAnotherSpelling(t *testing.T) {
 // the same file through a symlinked directory verifies and applies both,
 // as the job reads and writes them: at one target.
 func TestPatch_TwoSpellingsOfOneFile(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite}, func(ws, _ string) []fakellm.Reply {
 		require.NoError(t, os.MkdirAll(filepath.Join(ws, "Real"), 0o755))

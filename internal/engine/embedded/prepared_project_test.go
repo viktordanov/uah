@@ -17,6 +17,8 @@ import (
 // The refusal is the only copy of the newer rules. A failed refresh
 // must preserve both of them even when a summary drops the tool result.
 func TestPatchRulesUnreadableAfterNotice(t *testing.T) {
+	t.Parallel()
+
 	for _, when := range []string{"reopen", "live"} {
 		t.Run(when, func(t *testing.T) {
 			first, second := make(chan struct{}), make(chan struct{})
@@ -93,6 +95,8 @@ func TestPatchRulesUnreadableAfterNotice(t *testing.T) {
 }
 
 func TestPreparedContextUnreadableProjectClear(t *testing.T) {
+	t.Parallel()
+
 	for _, when := range []string{"idle", "reopen", "live"} {
 		t.Run(when, func(t *testing.T) {
 			gate := make(chan struct{})

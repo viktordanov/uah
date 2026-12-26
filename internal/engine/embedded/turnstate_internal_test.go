@@ -19,6 +19,8 @@ import (
 // state, so a request on the priority client, after /fast, carries the
 // token the other client's answer brought.
 func TestTurnState_SharedByTheRunsClients(t *testing.T) {
+	t.Parallel()
+
 	srv := fakellm.New(t, fakellm.Reply{Text: "candidate", TurnState: "ignore"}, fakellm.Reply{Text: "a", TurnState: "ts-1"}, fakellm.Reply{Text: "b", TurnState: "ts-2"})
 	claims := `{"exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `,"https://api.openai.com/auth":{"chatgpt_account_id":"acct-1"}}`
 	env := map[string]string{"OPENAI_CODEX_ACCESS_TOKEN": "x." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".y"}

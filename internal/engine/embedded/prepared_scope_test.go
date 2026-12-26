@@ -18,6 +18,8 @@ import (
 // Match startup discovery, then change the link behind the fixed prompt.
 // An unsafe target must not revoke the last rules or authorize a write.
 func TestPreparedContextLinkedProjectRule(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "second"}, applyPatch(apiPatch)[0], fakellm.Reply{Text: "stop"}, fakellm.Reply{Text: "fixed"})
 	link := filepath.Join(e.Workspace, "AGENTS.md")
 	ruleFile(t, e.Workspace, "policy.md", "initial local policy")
@@ -86,6 +88,8 @@ func TestPatchRulesLinkChangedWhilePending(t *testing.T) {
 }
 
 func TestPatchRulesLiveScopeParent(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	attempt := applyPatch("*** Add File: api/db/new.go\n+package db")[0]
 	e := newEnv(t, attempt, fakellm.Reply{Text: "pause", Gate: gate}, fakellm.Reply{Text: "answer"}, fakellm.Reply{Text: "later"})
@@ -115,6 +119,8 @@ func TestPatchRulesLiveScopeParent(t *testing.T) {
 }
 
 func TestPatchRulesDirectoryRemovedBeforeAdd(t *testing.T) {
+	t.Parallel()
+
 	ready, retry := make(chan struct{}), make(chan struct{})
 	first := applyPatch("*** Add File: api/db/new.go\n+package db")[0]
 	second := first
@@ -140,6 +146,8 @@ func TestPatchRulesDirectoryRemovedBeforeAdd(t *testing.T) {
 }
 
 func TestPatchRulesRetainedScopeParent(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"leaf", "gone", "disabled then enabled"} {
 		t.Run(kind, func(t *testing.T) {
 			attempt := applyPatch("*** Add File: api/db/new.go\n+package db")[0]
@@ -184,6 +192,8 @@ func TestPatchRulesRetainedScopeParent(t *testing.T) {
 // Even after both scopes leave Recent, their original messages are
 // visible before compaction. Check the old spelling without following a link.
 func TestPreparedContextMissingAfterEviction(t *testing.T) {
+	t.Parallel()
+
 	for _, change := range []string{"renamed", "regular file", "external link", "broken link"} {
 		t.Run(change, func(t *testing.T) {
 			e := newEnv(t)
@@ -236,6 +246,8 @@ func TestPreparedContextMissingAfterEviction(t *testing.T) {
 }
 
 func TestPreparedContextDeletedAfterEviction(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "a"}, fakellm.Reply{Text: "b"}, fakellm.Reply{Text: "c"}, fakellm.Reply{Text: "removed"}, fakellm.Reply{Text: "still absent"}, fakellm.Reply{Text: "cleared"})
 	cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)
 	s, ev := preparedSession(t, cfg, settings, "")

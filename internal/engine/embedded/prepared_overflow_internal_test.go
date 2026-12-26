@@ -35,6 +35,8 @@ func (w withdrawalWait) Done() <-chan struct{} {
 }
 
 func TestPreparedContextOverflowCandidate(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name      string
 		tools     bool

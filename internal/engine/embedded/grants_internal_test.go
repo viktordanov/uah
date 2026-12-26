@@ -20,6 +20,8 @@ import (
 // substitutions, a glob's directory, resolved against the working
 // directory; not plain words.
 func TestCommandPaths(t *testing.T) {
+	t.Parallel()
+
 	cwd := sandbox.ResolvePath(t.TempDir())
 	got := commandPaths(`cd ../wt && gofmt -w ./pkg/*.go > "/abs/out log" --file=rel/x $(cat /etc/conf) ~/y plain`, cwd)
 	assert.Equal(t, []string{
@@ -38,6 +40,8 @@ func TestCommandPaths(t *testing.T) {
 // again, no command gets a shell, not even the one built before, and the
 // next command tries again.
 func TestBoxes_FailClosed(t *testing.T) {
+	t.Parallel()
+
 	grants := sandbox.NewGrants(t.TempDir(), nil)
 	fail := true
 	built := 0
@@ -74,6 +78,8 @@ func TestBoxes_FailClosed(t *testing.T) {
 // that holds the workspace, also under a case alias, and not one inside a
 // protected path of another grant.
 func TestWithGrants(t *testing.T) {
+	t.Parallel()
+
 	base := sandbox.ResolvePath(harnesstest.OutsideDir(t, "uah-withgrants-")) // outside $TMPDIR, a writable root
 	ws := filepath.Join(base, "Repo", "child")
 	outer := filepath.Join(base, "outer")
@@ -107,6 +113,8 @@ func TestWithGrants(t *testing.T) {
 // TestPatchGate_Recheck: when the patch starts, a path the policy let it
 // write when it was checked, and not approved, must still be writable.
 func TestPatchGate_Recheck(t *testing.T) {
+	t.Parallel()
+
 	ws := sandbox.ResolvePath(t.TempDir())
 	outside := sandbox.ResolvePath(harnesstest.OutsideDir(t, "uah-recheck-"))
 	writable := true

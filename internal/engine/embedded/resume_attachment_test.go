@@ -18,6 +18,8 @@ import (
 // New server names can turn a local source location into a resource
 // mention. Classify both the covered task and the tail on each path.
 func TestCheckpointResourceMentions(t *testing.T) {
+	t.Parallel()
+
 	for _, changed := range []bool{false, true} {
 		name := "same names"
 		if changed {
@@ -32,6 +34,7 @@ func TestCheckpointResourceMentions(t *testing.T) {
 				m, err := mcp.NewManager(map[string]mcp.ServerConfig{"docs": {URL: url}, "tail": {URL: url}}, mcp.Options{})
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = m.Close() })
+				connectMCP(t, m)
 				cfg.MCP = m
 
 				return cfg
@@ -80,6 +83,8 @@ func TestCheckpointResourceMentions(t *testing.T) {
 // authored path available to later discovery without selecting paths
 // from the suffix or retaining the attachment for discovery.
 func TestCheckpointAttachedTask(t *testing.T) {
+	t.Parallel()
+
 	for _, source := range []string{"resource", "hook", "both"} {
 		t.Run(source, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "after"})

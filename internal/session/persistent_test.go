@@ -293,6 +293,7 @@ func (m twoModels) Mode(model string) (persistent.Mode, bool) {
 func TestPersistent_LiveModelSwitch(t *testing.T) {
 	h := openModes(t, fakeCaps{LiveInput: true, LiveEffort: true, LiveModel: true}, session.Options{Persistent: twoModels{fakeModes{refresh: time.Hour}}})
 	run := h.runWith("work")
+	<-run.opts.Started // a change before that waits for the run
 	s := settings()
 	s.Model, s.Effort = "gpt-7", session.EffortPersistent
 	_, err := h.s.SetSettings(s)

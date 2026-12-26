@@ -21,6 +21,8 @@ import (
 // Engine.Start callers can reserve and send a batch without a Session
 // to acknowledge TurnStarted. A refusal must not strand either wait.
 func TestDirectAfterToolReservation(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"prepared", "unprepared"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Escalated: []string{"echo example"}}, fakellm.Reply{Text: "done"})
@@ -75,6 +77,8 @@ func TestDirectAfterToolReservation(t *testing.T) {
 // Both responses are refused at translation. The decoder only reports
 // the first failure for each ID. No later tool can release this input.
 func TestPreparedAfterToolRepeatedRefusal(t *testing.T) {
+	t.Parallel()
+
 	t.Run("prepared", func(t *testing.T) { repeatedRefusal(t, true) })
 	t.Run("unprepared", func(t *testing.T) { repeatedRefusal(t, false) })
 }
@@ -113,6 +117,8 @@ func repeatedRefusal(t *testing.T, prepared bool) {
 // Then hold the first of two after-tool inputs while that clear completes.
 // No provider response may begin in the gap, or between the two inputs.
 func TestPreparedContextAfterToolBatch(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"release", "interrupt", "withdraw first", "withdraw last", "withdraw both"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
@@ -176,6 +182,8 @@ func TestPreparedContextAfterToolBatch(t *testing.T) {
 }
 
 func TestPreparedContextGoalWaitsForSteer(t *testing.T) {
+	t.Parallel()
+
 	first, second := make(chan struct{}), make(chan struct{})
 	finish := sync.OnceFunc(func() { close(first) })
 	defer finish()

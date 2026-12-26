@@ -20,6 +20,8 @@ import (
 // A symlink loop in the effort sidecar fails startup after openStore
 // has committed the waking input, but before the coordinator can start.
 func TestEmbedded_ToolHandoffFailedStartup(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"retry", "reopen"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "before"}, fakellm.Reply{Text: "retried"}, fakellm.Reply{Text: "after"}, fakellm.Reply{Text: "rewound"})
@@ -126,6 +128,8 @@ func deliveredWakes(events []core.Event) []string {
 // retry must still announce that notification once, but a live clear
 // before its answer must not reach back into the completed turn.
 func TestPreparedContextClearRetriedNotification(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	defer close(gate)
 	ok := fakellm.Reply{Text: "done"}

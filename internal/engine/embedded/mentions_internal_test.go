@@ -9,6 +9,8 @@ import (
 // TestMentions: a "$" that starts a word names a skill, without trailing
 // punctuation, once each; "$" inside a word or doubled names none.
 func TestMentions(t *testing.T) {
+	t.Parallel()
+
 	for text, want := range map[string][]string{
 		"use $imagegen.":                 {"imagegen"},
 		"$imagegen: draw, then $go-test": {"imagegen", "go-test"},

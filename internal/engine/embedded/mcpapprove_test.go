@@ -22,6 +22,8 @@ import (
 // and the configuration file that has the server gets approval_mode
 // approve for it.
 func TestEmbedded_MCPAlwaysAllow(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__echo", `{"text":"first"}`)}},
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__echo", `{"text":"second"}`)}},
@@ -35,6 +37,7 @@ func TestEmbedded_MCPAlwaysAllow(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
+	connectMCP(t, m)
 	s, err := session.Open(context.Background(), e.withMCP(m, nil), session.Options{Settings: e.settings(), Interactive: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })

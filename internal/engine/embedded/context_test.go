@@ -11,6 +11,8 @@ import (
 )
 
 func TestEmbedded_ContextUsageBreaksDownTheLastRequest(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}, InputTokens: 9_000},
 		fakellm.Reply{Text: "done", InputTokens: 12_000},

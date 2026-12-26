@@ -36,6 +36,8 @@ func TestPatchRulesIncludeChangedWhilePending(t *testing.T) {
 // A new call cannot acknowledge an error in lieu of instructions. Keep
 // the last verified rule through compaction and allow a fresh call on repair.
 func TestPatchRulesUnreadableInclude(t *testing.T) {
+	t.Parallel()
+
 	for _, dir := range []string{"workspace", "api"} {
 		t.Run(dir, func(t *testing.T) {
 			attempt := applyPatch(apiPatch)[0]
@@ -79,6 +81,8 @@ func TestPatchRulesUnreadableInclude(t *testing.T) {
 }
 
 func TestPatchRulesAbsoluteIncludeInWorktree(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"inside", "traversal", "protected", "outside"} {
 		t.Run(kind, func(t *testing.T) {
 			e := newEnv(t, applyPatch(apiPatch)...)
@@ -141,6 +145,8 @@ func TestPatchRulesHiddenIncludeWhilePending(t *testing.T) {
 }
 
 func TestPatchRulesHiddenIncludeOptOut(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"instructions off", "preparation off", "enabled"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t, applyPatch(apiPatch)...)

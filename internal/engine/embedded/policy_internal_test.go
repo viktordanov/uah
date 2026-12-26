@@ -44,6 +44,8 @@ func policyRun(t *testing.T, p toolpolicy.Policy, servers []string, raw [][2]str
 // server and its own name, never by the name the model sees, and no tool
 // whose exposed name is not unambiguously its own is offered.
 func TestMCPPolicy_Identity(t *testing.T) {
+	t.Parallel()
+
 	allowAll := toolpolicy.Policy{Allow: []string{"mcp__docs__*", "mcp__a_b__*", "mcp__a__*", "mcp__long__*"}}
 
 	t.Run("servers that share an exposed name, or whose name has __", func(t *testing.T) {
@@ -127,6 +129,8 @@ func (*fakeOperations) Updates() <-chan operation.Operation { return nil }
 // run's table, a resource request by its server, a command by Bash. Any
 // other is canceled before it starts; a terminal one is left alone.
 func TestPolicyOperations(t *testing.T) {
+	t.Parallel()
+
 	remote := func(planType operation.RemoteJobPlanType, data string) operation.Operation {
 		spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{Type: planType, Version: 1, Data: jsontext.Value(data)})
 		require.NoError(t, err)
@@ -166,6 +170,8 @@ func TestPolicyOperations(t *testing.T) {
 // as its tools are allowed: a start with Bash and wait_shell, a wait with
 // wait_shell, a stop with kill_shell.
 func TestPolicyOperations_Shells(t *testing.T) {
+	t.Parallel()
+
 	remote := func(data string) operation.Operation {
 		spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{Type: shellPlanType, Version: 1, Data: jsontext.Value(data)})
 		require.NoError(t, err)
@@ -194,6 +200,8 @@ func TestPolicyOperations_Shells(t *testing.T) {
 // Only an eligible tool in this submission can turn a bounded wait into
 // a full one. Names in attached resources and instructions do not count.
 func TestMCPSelection(t *testing.T) {
+	t.Parallel()
+
 	m, err := mcp.NewManager(map[string]mcp.ServerConfig{
 		"my-docs": {Command: "/unused", EnabledTools: []string{"read-file", "other", "disabled"}, DisabledTools: []string{"disabled"}},
 	}, mcp.Options{})
@@ -221,6 +229,8 @@ func TestMCPSelection(t *testing.T) {
 }
 
 func TestMCPSelectionRawNames(t *testing.T) {
+	t.Parallel()
+
 	const exposed = "mcp__docs__read_file"
 	for _, tc := range []struct {
 		name              string

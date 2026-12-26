@@ -37,6 +37,8 @@ func rewound(ev *events) []engine.Rewound {
 }
 
 func TestEmbedded_RewindCutsTheContextAndSurvivesResume(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "answer one", InputTokens: 40},
 		fakellm.Reply{Commands: []string{"echo old branch"}},
@@ -98,6 +100,8 @@ func TestEmbedded_RewindCutsTheContextAndSurvivesResume(t *testing.T) {
 }
 
 func TestEmbedded_RewindPastACompactionUsesTheOneBefore(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "answer one"},
 		fakellm.Reply{Text: "answer two"},
@@ -127,6 +131,8 @@ func TestEmbedded_RewindPastACompactionUsesTheOneBefore(t *testing.T) {
 }
 
 func TestEmbedded_RewindAfterAClearKeepsTheClear(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "answer one"},
 		fakellm.Reply{Text: "answer two"},
@@ -148,6 +154,8 @@ func TestEmbedded_RewindAfterAClearKeepsTheClear(t *testing.T) {
 }
 
 func TestEmbedded_RewindRefusesUnknownMessagesAndKeepsTheContext(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "answer one"},
 		fakellm.Reply{Text: "answer two"},
@@ -162,6 +170,8 @@ func TestEmbedded_RewindRefusesUnknownMessagesAndKeepsTheContext(t *testing.T) {
 }
 
 func TestEmbedded_RewindSendsWhatWentWithTheMessageAgain(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "answer one"},
 		fakellm.Reply{Text: "noted"},

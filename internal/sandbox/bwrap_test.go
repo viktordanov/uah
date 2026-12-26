@@ -88,18 +88,25 @@ func TestBwrapLeavesMissingNamesAlone(t *testing.T) {
 
 // goldenBase returns a directory outside /tmp, so /tmp stays a separate
 // writable root on every platform and the golden files do not depend on
-// where the system keeps temporary files.
+// where the system keeps temporary files: in the package directory, or in
+// /var/tmp when the checkout is under /tmp itself.
 func goldenBase(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(".", ".bwrap-golden-")
+	parent, err := filepath.Abs(".")
+	require.NoError(t, err)
+	parent, err = filepath.EvalSymlinks(parent)
+	require.NoError(t, err)
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	require.NoError(t, err)
+	if parent == tmp || strings.HasPrefix(parent, tmp+"/") {
+		parent, err = filepath.EvalSymlinks("/var/tmp")
+		require.NoError(t, err)
+	}
+	dir, err := os.MkdirTemp(parent, ".bwrap-golden-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	abs, err := filepath.Abs(dir)
-	require.NoError(t, err)
-	abs, err = filepath.EvalSymlinks(abs)
-	require.NoError(t, err)
 
-	return abs
+	return dir
 }
 
 // mkdir creates base/name and, inside it, each of sub, and returns base/name.

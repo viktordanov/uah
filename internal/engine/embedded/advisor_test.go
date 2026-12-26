@@ -50,6 +50,8 @@ func advisorCall() fakellm.Reply {
 // model reads the conversation with its own prompt and no tools, and the
 // agent's next request has the advice as the call's result.
 func TestAdvisor_AdvisesTheAgent(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo looked around"}},
 		advisorCall(),
@@ -111,14 +113,18 @@ func TestAdvisor_AdvisesTheAgent(t *testing.T) {
 // as the Responses API wants every call answered; the default effort is
 // the session's.
 func TestAdvisor_SiblingCallsGetResults(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
-		fakellm.Reply{Commands: []string{"sleep 1; echo slow"}, Calls: []fakellm.Call{{Name: engine.AdvisorToolName, Args: "{}"}}},
+		fakellm.Reply{Commands: []string{untilReleased("echo slow")}, Calls: []fakellm.Call{{Name: engine.AdvisorToolName, Args: "{}"}}},
 		fakellm.Reply{Text: "advice"},
 		fakellm.Reply{Text: "done"},
 	)
 	s, ev := e.open(t, e.advising(embedded.Advisor{Model: "gpt-advisor"}), "")
 	_, err := s.Submit("go")
 	require.NoError(t, err)
+	waitSeen(t, e.llm, 2) // the advisor's request: the command still runs
+	e.release(t)
 	assert.Equal(t, "done", ev.finished().Answer)
 
 	reqs := e.llm.Requests()
@@ -135,6 +141,8 @@ func TestAdvisor_SiblingCallsGetResults(t *testing.T) {
 // TestAdvisor_LimitPerRun: a call past max_uses returns the limit without
 // a model call, and the run goes on; the next run counts again.
 func TestAdvisor_LimitPerRun(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		advisorCall(), fakellm.Reply{Text: "first advice"},
 		advisorCall(),
@@ -160,6 +168,8 @@ func TestAdvisor_LimitPerRun(t *testing.T) {
 // TestAdvisor_TimeoutIsAResult: a call that outlives the timeout returns
 // why, and the run goes on.
 func TestAdvisor_TimeoutIsAResult(t *testing.T) {
+	t.Parallel()
+
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
 	e := newEnv(t, advisorCall(), fakellm.Reply{Text: "too late", Gate: hold}, fakellm.Reply{Text: "done"})
@@ -177,6 +187,8 @@ func TestAdvisor_TimeoutIsAResult(t *testing.T) {
 // TestAdvisor_InterruptCancelsTheCall: an interrupt cancels the advisor's
 // model call at once.
 func TestAdvisor_InterruptCancelsTheCall(t *testing.T) {
+	t.Parallel()
+
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
 	e := newEnv(t, advisorCall(), fakellm.Reply{Text: "never", Gate: hold}, fakellm.Reply{Text: "after"})
@@ -202,6 +214,8 @@ func TestAdvisor_InterruptCancelsTheCall(t *testing.T) {
 // advisor's request carries the provider's item where the placeholder was,
 // as the agent's requests do.
 func TestAdvisor_SendsTheRemoteCompactionItem(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo before"}},
 		fakellm.Reply{Text: "answer one"},
@@ -235,6 +249,8 @@ func TestAdvisor_SendsTheRemoteCompactionItem(t *testing.T) {
 // backend, UAH_ADVISOR=off, the tool policy, and /advisor off leave the
 // tool out of the next run.
 func TestAdvisor_NotOffered(t *testing.T) {
+	t.Parallel()
+
 	for name, cfg := range map[string]embedded.Config{
 		"no model":        {Providers: advisorProviders()},
 		"provider":        {Advisor: embedded.Advisor{Model: "gpt-advisor"}},
@@ -268,6 +284,8 @@ func TestAdvisor_NotOffered(t *testing.T) {
 // the advisor's request as into the agent's next one; the advisor itself
 // gets no tool to search with.
 func TestAdvisor_SeesTheWebSearches(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "Searching first.", Searches: []fakellm.Search{{Query: "latest Go release"}}},
 		advisorCall(),
@@ -304,6 +322,8 @@ func (e *env) commandAdvisor(script string, search bool) *embedded.Engine {
 // UAH_ADVISOR=off, and its stdout is the call's result; the advisor log
 // names the command, with no tokens.
 func TestAdvisor_Command(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "Searching first.", Searches: []fakellm.Search{{Query: "latest Go release"}}, Commands: []string{"echo looked around"}},
 		advisorCall(),
@@ -339,6 +359,8 @@ func TestAdvisor_Command(t *testing.T) {
 // with the end of its stderr, and a failed call, so the run's stats show
 // it; the run goes on, and the log has the error.
 func TestAdvisor_CommandFails(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, advisorCall(), fakellm.Reply{Text: "done"})
 	s, ev := e.open(t, e.commandAdvisor(`echo "no login" >&2; exit 3`, false), "")
 	_, err := s.Submit("go")
@@ -358,6 +380,8 @@ func TestAdvisor_CommandFails(t *testing.T) {
 // TestAdvisor_InterruptStopsTheCommand: an interrupt kills the command's
 // process group, a grandchild included.
 func TestAdvisor_InterruptStopsTheCommand(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, advisorCall(), fakellm.Reply{Text: "after"})
 	pidFile := filepath.Join(e.Workspace, "child.pid")
 	s, ev := e.open(t, e.commandAdvisor(`sleep 60 & echo $! > child.pid; sleep 60`, false), "")
@@ -384,6 +408,8 @@ func TestAdvisor_InterruptStopsTheCommand(t *testing.T) {
 // message the compaction kept; neither the item nor its placeholder
 // reaches it.
 func TestAdvisor_CommandAfterRemoteCompaction(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo before"}},
 		fakellm.Reply{Text: "answer one"},
@@ -417,6 +443,8 @@ func TestAdvisor_CommandAfterRemoteCompaction(t *testing.T) {
 // TestAdvisor_CommandLongAdvice: advice past the cap reaches the agent cut,
 // with the note that says so.
 func TestAdvisor_CommandLongAdvice(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, advisorCall(), fakellm.Reply{Text: "done"})
 	s, ev := e.open(t, e.commandAdvisor(`head -c 50000 /dev/zero | tr '\0' a`, false), "")
 	ask(t, s, ev, "go")

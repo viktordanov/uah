@@ -20,6 +20,8 @@ import (
 // A report cannot select a path, but it can still supersede an active
 // response after a clear. Compare the real indexed read and full log.
 func TestCheckpointNonDiscoveringSteer(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, id string
 		answered bool
@@ -96,6 +98,8 @@ func TestCheckpointNonDiscoveringSteer(t *testing.T) {
 // filtered checkpoint must retain that evidence without turning two
 // nonadjacent records into an idle clear.
 func TestCheckpointClearMarkerParity(t *testing.T) {
+	t.Parallel()
+
 	const request = "test-request"
 	for _, tc := range []struct {
 		name, marker string

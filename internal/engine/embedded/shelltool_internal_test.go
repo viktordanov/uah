@@ -28,6 +28,8 @@ func (c *testOperationContext) Submit(spec operation.Spec) operation.ID {
 // TestShellWaitTimeout: the wait's plan and the wake policy read the same
 // timeout, max_wait without timeout_ms.
 func TestShellWaitTimeout(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct {
 		name, extra string
 		maxWait     time.Duration
@@ -63,6 +65,8 @@ func TestShellWaitTimeout(t *testing.T) {
 // TestShellWaitTimeoutIgnoresOtherOrInvalidCalls: a call the translator
 // would refuse is not a wait.
 func TestShellWaitTimeoutIgnoresOtherOrInvalidCalls(t *testing.T) {
+	t.Parallel()
+
 	for _, call := range []llm.ToolCall{
 		{Name: toolKillShell, Arguments: `{"shell_ids":["shell-1"],"timeout_ms":3600000}`},
 		{Name: toolWaitShell, Arguments: `{"timeout_ms":3600000}`},
@@ -75,6 +79,8 @@ func TestShellWaitTimeoutIgnoresOtherOrInvalidCalls(t *testing.T) {
 }
 
 func TestApprovedBackgroundCommand(t *testing.T) {
+	t.Parallel()
+
 	tc := &testOperationContext{}
 	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}
 	call := llm.ToolCall{Arguments: `{"command":"echo one","Command":"echo two","background":true}`}
@@ -93,6 +99,8 @@ func TestApprovedBackgroundCommand(t *testing.T) {
 // is refused before any approval or shell, sandboxed or not, so no
 // reader can take the other command or background flag for the real one.
 func TestAmbiguousBashArguments(t *testing.T) {
+	t.Parallel()
+
 	for _, arguments := range []string{
 		`{"command":"echo one","Command":"echo two"}`,
 		`{"command":"echo one","Background":true}`,
@@ -115,6 +123,8 @@ func TestAmbiguousBashArguments(t *testing.T) {
 // arguments the runner would refuse or read otherwise, and computer_use
 // without a desktop bridge.
 func TestBashRefusedOnBothPaths(t *testing.T) {
+	t.Parallel()
+
 	for _, arguments := range []string{
 		`{"command":"sleep 30","background":true,"computer_use":"yes"}`,
 		`{"command":"echo hi","computer_use":true,"justification":"read notes"}`,
@@ -136,6 +146,8 @@ func TestBashRefusedOnBothPaths(t *testing.T) {
 // TestDesktopCheckAfterPreparation: a clear while the command's cache is
 // prepared refuses the desktop command before its shell is submitted.
 func TestDesktopCheckAfterPreparation(t *testing.T) {
+	t.Parallel()
+
 	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer computer.Close()
 	script := computer.NewCommand("echo one")

@@ -144,6 +144,8 @@ func needsSync(t *testing.T, line []byte) bool {
 // status started are refused and not written; a partial last line, which
 // a crash leaves, is dropped before the first write.
 func TestLogStore_RefusesWhatLocalfileCannotRead(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	store, err := localfile.New(dir)
 	require.NoError(t, err)

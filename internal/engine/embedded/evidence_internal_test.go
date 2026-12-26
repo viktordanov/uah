@@ -35,6 +35,8 @@ func pinned(t *testing.T, path string) review.FileEvidence {
 // whose reviewed file changed, moved, or now resolves elsewhere, and
 // passes an unchanged one.
 func TestApprovedCommandEvidence(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	script := filepath.Join(dir, "task.sh")
 	other := filepath.Join(dir, "other.sh")
@@ -78,6 +80,8 @@ func TestApprovedCommandEvidence(t *testing.T) {
 // TestVerifyEvidenceStopsWhenStale: a /clear or a mode change while the
 // pinned files are read stops the check at the next file.
 func TestVerifyEvidenceStopsWhenStale(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	script := filepath.Join(dir, "task.sh")
 	require.NoError(t, os.WriteFile(script, []byte("echo safe\n"), 0o600))
@@ -101,6 +105,8 @@ func TestVerifyEvidenceStopsWhenStale(t *testing.T) {
 // TestYoloScriptHasNoEvidence: an approval without a reviewer pins no
 // files, and its check passes.
 func TestYoloScriptHasNoEvidence(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer c.computer.Close()
@@ -116,6 +122,8 @@ func TestYoloScriptHasNoEvidence(t *testing.T) {
 // TestReviewReader: read_file reads through the reviewer's sandbox, so a
 // directory it hides stays hidden; a file past the cap is not read.
 func TestReviewReader(t *testing.T) {
+	t.Parallel()
+
 	ws := t.TempDir()
 	hidden := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(ws, "task.sh"), []byte("echo hi\n"), 0o600))
@@ -156,6 +164,8 @@ func TestReviewReader(t *testing.T) {
 // access under the mode it arrived in, even if the mode changes while
 // their decisions start.
 func TestRequestScriptsSnapshotOnce(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer c.computer.Close()
@@ -173,6 +183,8 @@ func TestRequestScriptsSnapshotOnce(t *testing.T) {
 // review or by a file the reviewer read before the verdict is reported; a
 // plain script goes to the reviewer and YOLO is unaffected.
 func TestAutoScriptDynamicCode(t *testing.T) {
+	t.Parallel()
+
 	reviews := 0
 	decide := func(mode approval.Mode, command string) approval.Answer {
 		w := &wiring{e: New(Config{}), mode: &modeCell{mode: mode}}
@@ -248,6 +260,8 @@ func TestAutoScriptDynamicCode(t *testing.T) {
 // an earlier read of it was partial, and a file over the reader's cap
 // only sends the script to the user.
 func TestUnreadablePinnedChecksEveryFile(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	script := filepath.Join(dir, "task.sh")
 	require.NoError(t, os.WriteFile(script, []byte("echo safe\n"), 0o600))

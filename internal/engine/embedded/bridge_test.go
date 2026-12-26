@@ -30,6 +30,8 @@ import (
 // Exercise the real session socket and peer check in a foreground command.
 // Discovery needs only script consent; app access still asks on each decline.
 func TestBridge_ComputerUse(t *testing.T) {
+	t.Parallel()
+
 	if !sandbox.ProcIsolated() {
 		t.Skip("the desktop bridge requires process isolation")
 	}
@@ -257,6 +259,8 @@ func bridgeDir(t *testing.T, e *env, eng *embedded.Engine) (*session.Session, *e
 // refused; Bash's description names uah tool; the call reaches the
 // session's stream; closing the session closes the bridge.
 func TestBridge_CallsTheSessionsMCPTools(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "hi"})
 	s, ev, dir, do := bridgeDir(t, e, bridgeEngine(t, e, nil))
 
@@ -315,6 +319,8 @@ func TestBridge_CallsTheSessionsMCPTools(t *testing.T) {
 // blocks the tool blocks a script's call too, and the tool policy leaves a
 // denied tool out of the list and refuses its call.
 func TestBridge_RefusesWhatTheModelWouldBeRefused(t *testing.T) {
+	t.Parallel()
+
 	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Matcher: "mcp__test__echo", Command: "echo 'not from scripts' >&2; exit 2", Source: hooks.SourceUser}}, nil, "")
 	require.NoError(t, err)
 	e := newEnv(t, fakellm.Reply{Text: "hi"})
@@ -337,6 +343,8 @@ func TestBridge_RefusesWhatTheModelWouldBeRefused(t *testing.T) {
 // policy, there is no socket and Bash's description does not name uah
 // tool.
 func TestBridge_Off(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "hi"})
 	_, _, dir, _ := bridgeDir(t, e, bridgeEngine(t, e, func(c *embedded.Config) { c.NoToolBridge = true }))
 	_, err := toolbridge.Do(t.Context(), dir, toolbridge.Request{Op: toolbridge.OpList})
@@ -375,6 +383,8 @@ func toolDescription(t *testing.T, r fakellm.Request, name string) string {
 // TestBridge_ResourceToolsOneByOne: a scope that offers read_mcp_resource
 // alone offers the bridge that one, and refuses the listing tools.
 func TestBridge_ResourceToolsOneByOne(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "hi"})
 	_, _, _, do := bridgeDir(t, e, bridgeEngine(t, e, func(c *embedded.Config) {
 		c.Tools = toolpolicy.Policy{Deny: []string{mcp.ListResourcesTool, mcp.ListResourceTemplatesTool}}
@@ -416,6 +426,8 @@ func TestBridge_CloseEndsAHalfSentRequest(t *testing.T) {
 // Bash closes the bridge an earlier run opened, so a command holding its
 // token, such as a background shell, can call nothing.
 func TestBridge_ClosedWhenARunNoLongerOffersIt(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "hi"}, fakellm.Reply{Text: "again"})
 	eng := bridgeEngine(t, e, nil)
 	s, ev, dir, do := bridgeDir(t, e, eng)
@@ -432,6 +444,8 @@ func TestBridge_ClosedWhenARunNoLongerOffersIt(t *testing.T) {
 // TestBridge_NotWithoutPATH: an environment policy that drops PATH leaves
 // commands no way to find uah, so the bridge is not offered.
 func TestBridge_NotWithoutPATH(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "hi"})
 	_, _, dir, _ := bridgeDir(t, e, bridgeEngine(t, e, func(c *embedded.Config) { c.Env = sandbox.EnvPolicy{Inherit: sandbox.InheritNone} }))
 	_, err := toolbridge.Do(t.Context(), dir, toolbridge.Request{Op: toolbridge.OpList})

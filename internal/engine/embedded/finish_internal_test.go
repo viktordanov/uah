@@ -44,6 +44,8 @@ func finishRun(t *testing.T, err error, interrupted bool, closers ...closer) (in
 // TestFinish_SaveFailureFailsTheRun: a checkpoint flush that fails at the
 // run's end fails a run that succeeded, and the session gets the error.
 func TestFinish_SaveFailureFailsTheRun(t *testing.T) {
+	t.Parallel()
+
 	ck := &checkpointStore{Store: failingStore{}, id: "s", held: []operation.Operation{{ID: "a", Status: operation.StatusCompleted}}}
 	var closed []string
 	code, out, stderr := finishRun(t, nil, false,
@@ -61,6 +63,8 @@ func TestFinish_SaveFailureFailsTheRun(t *testing.T) {
 // TestFinish_ReportsBothErrors: a run that failed and then could not close
 // its session file reports both errors.
 func TestFinish_ReportsBothErrors(t *testing.T) {
+	t.Parallel()
+
 	code, out, _ := finishRun(t, errors.New("the coordinator stopped"), false,
 		closer{close: func() error { return errors.New("sync failed") }, saves: true})
 
@@ -74,6 +78,8 @@ func TestFinish_ReportsBothErrors(t *testing.T) {
 // TestFinish_InterruptedKeepsItsCode: an interrupted run whose save fails
 // still exits as interrupted, and the session gets the error.
 func TestFinish_InterruptedKeepsItsCode(t *testing.T) {
+	t.Parallel()
+
 	code, out, _ := finishRun(t, nil, true, closer{close: func() error { return errors.New("sync failed") }, saves: true})
 
 	assert.Equal(t, exitInterrupted, code)
@@ -83,6 +89,8 @@ func TestFinish_InterruptedKeepsItsCode(t *testing.T) {
 // TestFinish_OtherClosersDoNotFail: a closer that saves nothing keeps its
 // error to itself, and a run whose closers succeed ends quietly.
 func TestFinish_OtherClosersDoNotFail(t *testing.T) {
+	t.Parallel()
+
 	code, out, stderr := finishRun(t, nil, false,
 		closer{close: func() error { return nil }, saves: true},
 		closer{close: func() error { return errors.New("connection reset") }})
@@ -95,6 +103,8 @@ func TestFinish_OtherClosersDoNotFail(t *testing.T) {
 // TestCleanup_ReturnsSaveErrors: a failed start reports a failed save with
 // its own error.
 func TestCleanup_ReturnsSaveErrors(t *testing.T) {
+	t.Parallel()
+
 	w := &wiring{closers: []closer{
 		{close: func() error { return errors.New("sync failed") }, saves: true},
 		{close: func() error { return errors.New("connection reset") }},

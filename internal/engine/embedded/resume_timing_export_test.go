@@ -64,8 +64,7 @@ func (p *ResumeProbe) Start(ctx context.Context, req core.Request, opts engine.O
 			p.mu.Unlock()
 		}
 	}
-	previous := onStart.Swap(&hook)
-	defer onStart.Store(previous)
+	defer addStart(hook)()
 	return p.Engine.Start(ctx, req, opts, func(event core.Event) {
 		p.mu.Lock()
 		switch ev := event.(type) {

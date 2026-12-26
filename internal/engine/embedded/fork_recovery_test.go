@@ -35,6 +35,7 @@ func interruptedFork(t *testing.T, dir, id string, public ...string) string {
 }
 
 func TestCheckpointForkRetryAfterCrash(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		linked []string
@@ -63,6 +64,7 @@ func TestCheckpointForkRetryAfterCrash(t *testing.T) {
 }
 
 func TestCheckpointForkRecoverNextChild(t *testing.T) {
+	t.Parallel()
 	for _, committed := range []bool{false, true} {
 		dir := t.TempDir()
 		links := []string{".compaction.jsonl", ".forktmp"}
@@ -89,6 +91,7 @@ func TestCheckpointForkRecoverNextChild(t *testing.T) {
 }
 
 func TestCheckpointForkBusyPublisher(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	stage := interruptedFork(t, dir, "old", ".compaction.jsonl")
 	holder, err := os.Open(stage)
@@ -107,6 +110,7 @@ func TestCheckpointForkBusyPublisher(t *testing.T) {
 }
 
 func TestCheckpointForkRejectsForeignStage(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"unknown", "symlink", "unknown file", "linked metadata"} {
 		t.Run(state, func(t *testing.T) {
 			dir := t.TempDir()
@@ -145,6 +149,7 @@ func TestCheckpointForkRejectsForeignStage(t *testing.T) {
 }
 
 func TestCheckpointForkConcurrentPublication(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	const n = 6
 	var group sync.WaitGroup
@@ -169,6 +174,7 @@ func TestCheckpointForkConcurrentPublication(t *testing.T) {
 }
 
 func TestCheckpointForkRejectsOrphanedPublicMetadata(t *testing.T) {
+	t.Parallel()
 	// There is no stage proving ownership. A child with no local sidecars
 	// must not inherit stale search, effort or compaction state.
 	for _, suffix := range []string{".forktmp", ".effortupdates.json", ".websearch.jsonl", ".compaction.jsonl", ".rewind.jsonl", ".checkpoint.json"} {
@@ -187,6 +193,7 @@ func TestCheckpointForkRejectsOrphanedPublicMetadata(t *testing.T) {
 }
 
 func TestCheckpointForkInterruptedPrivateWrite(t *testing.T) {
+	t.Parallel()
 	// A process can exit during localfile.Create before the initial rename,
 	// or after the marker was created and before any data file exists.
 	for _, tmp := range []bool{false, true} {

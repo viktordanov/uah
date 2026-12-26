@@ -24,6 +24,8 @@ import (
 // A tool or child may report arbitrary paths. An identical user message
 // must still select the directory, even after reloading the session log.
 func TestPreparedContextNotificationPaths(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "continued"}, fakellm.Reply{Text: "explicit"})
 	cfg := preparedConfig(e)
 	settings := e.settings()
@@ -49,6 +51,8 @@ func TestPreparedContextNotificationPaths(t *testing.T) {
 // An interrupted session holds notifications for the next task. Restore
 // the sidecar, rewind the task, compact, then reopen after rules appear.
 func TestPreparedContextHeldNotificationPaths(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	defer close(gate)
 	e := newEnv(t, fakellm.Reply{Text: "stopped", Gate: gate}, fakellm.Reply{Text: "both"}, fakellm.Reply{Text: "rewound"},
@@ -98,6 +102,8 @@ func TestPreparedContextHeldNotificationPaths(t *testing.T) {
 }
 
 func TestPreparedContextShellNotificationPaths(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "explicit"})
 	cfg := preparedConfig(e)
 	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "triage", "Review issues")
@@ -124,6 +130,8 @@ func TestPreparedContextShellNotificationPaths(t *testing.T) {
 }
 
 func TestPreparedContextMCPResourcePaths(t *testing.T) {
+	t.Parallel()
+
 	for _, role := range []sdk.Role{"user", "assistant"} {
 		t.Run(string(role), func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "explicit"})
@@ -156,6 +164,8 @@ func TestPreparedContextMCPResourcePaths(t *testing.T) {
 }
 
 func TestPreparedContextMCPMentionPaths(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "explicit"})
 	cfg := preparedConfig(e)
 	ruleFile(t, e.Workspace, "docs/AGENTS.md", "unrelated local rule")
@@ -183,6 +193,8 @@ func TestPreparedContextMCPMentionPaths(t *testing.T) {
 }
 
 func TestPreparedContextAbsoluteWorktreePaths(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "resumed"})
 	e.Workspace = filepath.Join(e.Workspace, ".codex", "worktrees", "project")
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "api marker")
@@ -208,6 +220,8 @@ func TestPreparedContextAbsoluteWorktreePaths(t *testing.T) {
 }
 
 func TestPreparedContextNotificationLooksLikePreparation(t *testing.T) {
+	t.Parallel()
+
 	for name, text := range map[string]string{
 		"baseline":   contextprep.Open + "\nnot a real baseline\n" + contextprep.Close,
 		"correction": contextprep.WithdrawRules(),
@@ -255,6 +269,8 @@ func TestPreparedContextNotificationLooksLikePreparation(t *testing.T) {
 // Preserve the original user text on the wire, but ignore the hook's
 // paths and skill names at startup, after compaction and after reopen.
 func TestPreparedContextHookPaths(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "compacted"}, fakellm.Reply{Text: "reopened"}, fakellm.Reply{Text: "explicit"})
 	cfg := preparedConfig(e)
 	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "triage", "Review issues")
@@ -296,6 +312,8 @@ func TestPreparedContextHookPaths(t *testing.T) {
 // Rewind holds the first member of the queued batch. Its original
 // discovery setting and hook boundary must survive a further reopen.
 func TestPreparedContextRewindDisabledBatch(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"disabled", "enabled"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})

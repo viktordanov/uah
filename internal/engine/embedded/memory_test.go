@@ -18,6 +18,8 @@ import (
 // both used to keep the last run alive. Attach a real manager even though
 // this conversation never spawns a child.
 func TestEmbedded_FinishedRunIsFreed(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	reachable := embedded.WatchRuns(t, e.Workspace)
 	mgr := agents.New(agents.Config{MaxDepth: 1})

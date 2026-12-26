@@ -43,6 +43,8 @@ func completedWith(removed int, extra string) string {
 // know; turn_boundary, the model's design, is only logged, and so is a
 // direct call.
 func TestInputTransformations(t *testing.T) {
+	t.Parallel()
+
 	var mu sync.Mutex
 	var got []engine.InputTransformed
 	var logs bytes.Buffer

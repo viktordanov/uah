@@ -28,6 +28,8 @@ func (e *env) preparing(remote bool) *embedded.Engine {
 }
 
 func TestEmbedded_BackgroundCompactionKeepsTheLiveTail(t *testing.T) {
+	t.Parallel()
+
 	for _, remote := range []bool{false, true} {
 		name := "local"
 		if remote {
@@ -112,6 +114,8 @@ func TestEmbedded_BackgroundCompactionKeepsTheLiveTail(t *testing.T) {
 }
 
 func TestEmbedded_BackgroundCompactionStopsWithTheRun(t *testing.T) {
+	t.Parallel()
+
 	gate, finish := make(chan struct{}), make(chan struct{})
 	defer close(gate)
 	e := newEnv(t,
@@ -135,6 +139,8 @@ func TestEmbedded_BackgroundCompactionStopsWithTheRun(t *testing.T) {
 }
 
 func TestEmbedded_BackgroundCompactionRetriesOnlyWhenDue(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct {
 		name   string
 		remote bool
@@ -178,6 +184,8 @@ func TestEmbedded_BackgroundCompactionRetriesOnlyWhenDue(t *testing.T) {
 }
 
 func TestEmbedded_BackgroundCompactionPrefersNewlyEligibleElision(t *testing.T) {
+	t.Parallel()
+
 	hold := make(chan struct{})
 	defer close(hold)
 	e := newEnv(t,
@@ -203,6 +211,8 @@ func TestEmbedded_BackgroundCompactionPrefersNewlyEligibleElision(t *testing.T) 
 }
 
 func TestEmbedded_BackgroundCompactionWithdrawn(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"model", "adaptive", "permissions", "manual", "clear"} {
 		t.Run(action, func(t *testing.T) {
 			hold, turn := make(chan struct{}), make(chan struct{})
@@ -263,6 +273,8 @@ func TestEmbedded_BackgroundCompactionWithdrawn(t *testing.T) {
 }
 
 func TestEmbedded_BackgroundCompactionInterruptAndRewind(t *testing.T) {
+	t.Parallel()
+
 	hold := make(chan struct{})
 	defer close(hold)
 	e := newEnv(t,
@@ -294,6 +306,8 @@ func TestEmbedded_BackgroundCompactionInterruptAndRewind(t *testing.T) {
 }
 
 func TestEmbedded_BackgroundCompactionExclusions(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []string{"off", "below threshold", "hook"} {
 		t.Run(tc, func(t *testing.T) {
 			used := 220000
@@ -319,6 +333,8 @@ func TestEmbedded_BackgroundCompactionExclusions(t *testing.T) {
 }
 
 func TestEmbedded_BackgroundCompactionStopsOnClose(t *testing.T) {
+	t.Parallel()
+
 	hold := make(chan struct{})
 	defer close(hold)
 	e := newEnv(t,

@@ -9,6 +9,8 @@ import (
 )
 
 func TestLastRequests_CloseBelongsToOneRun(t *testing.T) {
+	t.Parallel()
+
 	var cache lastRequests
 	request := llm.Request{Input: []llm.Item{advisorMessage(llm.RoleUser, "question")}}
 	answer := llm.Response{Usage: llm.Usage{InputTokens: 543}, Output: []llm.Item{advisorCall("a", toolAdvisor)}}

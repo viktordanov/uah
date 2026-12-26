@@ -97,6 +97,8 @@ func testScriptDenials(t *testing.T) {
 }
 
 func TestScriptReviewInvalidated(t *testing.T) {
+	t.Parallel()
+
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
@@ -131,6 +133,8 @@ func TestScriptReviewInvalidated(t *testing.T) {
 // it runs to the end like any other Bash hook, and the stale desktop
 // request is rejected afterwards.
 func TestScriptModeChangeDuringHook(t *testing.T) {
+	t.Parallel()
+
 	for _, event := range []hooks.Event{hooks.PreToolUse, hooks.PermissionRequest} {
 		t.Run(string(event), func(t *testing.T) { testScriptModeChangeDuringHook(t, event) })
 	}
@@ -187,6 +191,8 @@ func testScriptModeChangeDuringHook(t *testing.T, event hooks.Event) {
 // desktop scripts, and the reviewer sees what the main agent sees: not the
 // discarded authorization, but the new task.
 func TestAutoReviewAfterClear(t *testing.T) {
+	t.Parallel()
+
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
@@ -237,6 +243,8 @@ func TestAutoReviewAfterClear(t *testing.T) {
 // still trusts them; a log from before stamps (here, the same log without
 // them) does not, though the reviewer still reads them as context.
 func TestAutoReviewStampsSurviveReopen(t *testing.T) {
+	t.Parallel()
+
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
@@ -315,6 +323,8 @@ func TestAutoReviewStampsSurviveReopen(t *testing.T) {
 // command while the script is unchanged and refuses it once the script
 // changed after the review.
 func TestAutoScriptPinsReviewedFiles(t *testing.T) {
+	t.Parallel()
+
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}

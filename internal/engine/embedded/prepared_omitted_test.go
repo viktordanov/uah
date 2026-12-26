@@ -128,6 +128,8 @@ func workspaceUpdates(texts []string) []string {
 }
 
 func TestPreparedContextWorkspaceOmittedBeforeSubmit(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"same host", "rebuilt", "without host", "archive", "idle clear"} {
 		t.Run(action, func(t *testing.T) {
 			ok := fakellm.Reply{Text: "ok"}
@@ -176,6 +178,8 @@ func TestPreparedContextWorkspaceOmittedBeforeSubmit(t *testing.T) {
 }
 
 func TestPreparedContextWorkspaceOmittedLiveClear(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()
@@ -205,6 +209,8 @@ func TestPreparedContextWorkspaceOmittedLiveClear(t *testing.T) {
 }
 
 func TestPreparedContextWorkspaceOmittedFirstSubmit(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"still omitted", "now visible"} {
 		t.Run(action, func(t *testing.T) {
 			ok := fakellm.Reply{Text: "ok"}

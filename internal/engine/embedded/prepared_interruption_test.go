@@ -17,6 +17,8 @@ import (
 // Leave a real model response in the journal without any record of
 // translating its patch. No prompt from a new run can cover that decision.
 func TestPatchRulesInterruptedResponse(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"new engine with changed rules", "same engine with unchanged rules"} {
 		t.Run(mode, func(t *testing.T) {
 			reply := applyPatch("*** Add File: root.txt\n+answer")[0]

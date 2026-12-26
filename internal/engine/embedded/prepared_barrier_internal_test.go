@@ -23,6 +23,8 @@ import (
 )
 
 func TestAfterToolWithdrawLastUser(t *testing.T) {
+	t.Parallel()
+
 	for _, timing := range []string{"before note", "after note", "second batch"} {
 		t.Run(timing, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -66,6 +68,8 @@ func TestAfterToolWithdrawLastUser(t *testing.T) {
 }
 
 func TestCanceledResponseDoesNotHoldAfterTool(t *testing.T) {
+	t.Parallel()
+
 	c := &compactor{}
 	claim := func(ctx context.Context) {
 		t.Helper()
@@ -89,6 +93,8 @@ func TestCanceledResponseDoesNotHoldAfterTool(t *testing.T) {
 // A failed manual compaction checks overflow after rewriting the request
 // and before contacting the provider. Reserve the clear in exactly that gap.
 func TestPreparedContextClearBeforeProvider(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	reply := make(chan struct{})
@@ -167,6 +173,8 @@ func TestPreparedContextClearBeforeProvider(t *testing.T) {
 }
 
 func TestDesktopHoldCommitsClearBeforeLocalResponse(t *testing.T) {
+	t.Parallel()
+
 	c := &compactor{
 		ctx: t.Context(), next: &switcher{}, log: compaction.OpenLog(t.TempDir(), "s"), emit: func(core.Event) {},
 		boundary: clearBoundary{last: "response:old", stable: "response:old"},
@@ -200,6 +208,8 @@ func TestDesktopHoldCommitsClearBeforeLocalResponse(t *testing.T) {
 }
 
 func TestPreparedContextRebuiltLiveClear(t *testing.T) {
+	t.Parallel()
+
 	for _, rebuilt := range []bool{false, true} {
 		srv := fakellm.New(t, fakellm.Reply{Text: "ok"})
 		client, err := newClient("openai", remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}}})
@@ -253,6 +263,8 @@ func TestPreparedContextRebuiltLiveClear(t *testing.T) {
 }
 
 func TestPreparedContextDirectClearReservesBeforePreparation(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	c := &compactor{}
@@ -272,6 +284,8 @@ func TestPreparedContextDirectClearReservesBeforePreparation(t *testing.T) {
 // A steer can cancel the first waiter without canceling the clear. A
 // replacement request must still fail closed after the original job exits.
 func TestPreparedContextFailedClearWaiters(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	srv := fakellm.New(t, fakellm.Reply{Text: "fresh"})

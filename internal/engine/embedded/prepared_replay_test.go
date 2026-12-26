@@ -22,6 +22,8 @@ import (
 )
 
 func TestPreparedContextRewindFirstTask(t *testing.T) {
+	t.Parallel()
+
 	for _, afterClear := range []bool{false, true} {
 		name := "first"
 		if afterClear {
@@ -57,6 +59,8 @@ func TestPreparedContextRewindFirstTask(t *testing.T) {
 }
 
 func TestPreparedRewindKeepsSessionCorrectionsInTranscript(t *testing.T) {
+	t.Parallel()
+
 	ok := fakellm.Reply{Text: "done"}
 	e := newEnv(t, ok, ok, ok)
 	cfg := preparedConfig(e)
@@ -109,6 +113,8 @@ func TestPreparedRewindKeepsSessionCorrectionsInTranscript(t *testing.T) {
 }
 
 func TestPreparedRewindBatchDropsOnlyTaskRules(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(gate) })
 	defer finish()
@@ -151,6 +157,8 @@ func TestPreparedRewindBatchDropsOnlyTaskRules(t *testing.T) {
 }
 
 func TestPreparedContextInterruptedBeforeProjectCorrection(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	ruleFile(t, e.Workspace, "AGENTS.md", "root instructions absent from host")
 	cfg := preparedConfig(e)
@@ -181,6 +189,8 @@ func TestPreparedContextInterruptedBeforeProjectCorrection(t *testing.T) {
 
 // An initially omitted baseline has no explicit withdrawal message.
 func TestPreparedContextOmittedBaselinePaths(t *testing.T) {
+	t.Parallel()
+
 	for _, initial := range []string{"disabled", "empty baseline", "replacement prompt"} {
 		t.Run(initial, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
@@ -224,6 +234,8 @@ func TestPreparedContextOmittedBaselinePaths(t *testing.T) {
 }
 
 func TestPreparedContextDisabledClear(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"}, fakellm.Reply{Text: "five"})
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "API before")
 	cfg := preparedConfig(e)
@@ -258,6 +270,8 @@ func TestPreparedContextDisabledClear(t *testing.T) {
 }
 
 func TestPreparedContextDisabledLiveClear(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Commands: []string{"echo live"}, Gate: gate}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "again"})
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "API before")

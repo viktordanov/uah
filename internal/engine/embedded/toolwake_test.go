@@ -28,6 +28,8 @@ func childReports(events []core.Event) []compaction.Outcome {
 }
 
 func TestEmbedded_NotificationWakingIdleChild(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "done"})
 	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "release", "Cut a release")
 	s, ev := e.open(t, e.embedded(), session.SubagentIDPrefix+"00000000-0000-4000-8000-000000000001")
@@ -55,6 +57,8 @@ func TestEmbedded_NotificationWakingIdleChild(t *testing.T) {
 }
 
 func TestEmbedded_ShellWakingIdleChild(t *testing.T) {
+	t.Parallel()
+
 	// End the process only after its launching run has become idle.
 	e := newEnv(t,
 		shellCall("Bash", `{"command":"while test ! -f release-shell; do sleep 0.02; done; echo failed; exit 9","background":true}`),
@@ -77,6 +81,8 @@ func TestEmbedded_ShellWakingIdleChild(t *testing.T) {
 }
 
 func TestEmbedded_LegacyChildPatch(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{{Name: "apply_patch", Custom: true, Args: "*** Begin Patch\n*** Update File: ./old.go\n*** Move to: new.go\n@@\n-old\n+new\n*** End Patch"}}}, fakellm.Reply{Text: "done"})
 	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "old.go"), []byte("old\n"), 0o600))
 	s, err := session.Open(t.Context(), e.embedded(), session.Options{ID: "00000000-0000-4000-8000-000000000003", Parent: "parent", Resumed: true, Settings: e.settings()})

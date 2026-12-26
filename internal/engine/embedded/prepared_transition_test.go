@@ -56,6 +56,8 @@ func ruleFile(t *testing.T, workspace, name, text string) string {
 }
 
 func TestPreparedContextTransitions(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"}, fakellm.Reply{Text: "five"})
 	gitIn(t, e.Workspace, "init", "-q", "-b", "start")
 	cfg := preparedConfig(e)
@@ -102,6 +104,8 @@ func TestPreparedContextTransitions(t *testing.T) {
 }
 
 func TestPreparedContextRulesRewindAndCompact(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "rewound"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "compacted"}, fakellm.Reply{Text: "reopened"}, fakellm.Reply{Text: "removed"})
 	root := ruleFile(t, e.Workspace, "AGENTS.md", "root before")
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "nested one")
@@ -148,6 +152,8 @@ func TestPreparedContextRulesRewindAndCompact(t *testing.T) {
 }
 
 func TestPreparedContextForkAndPaths(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Commands: []string{"echo parent"}}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "child"}, fakellm.Reply{Text: "again"})
 	gitIn(t, e.Workspace, "init", "-q", "-b", "parent")
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "API rules")
@@ -172,6 +178,8 @@ func TestPreparedContextForkAndPaths(t *testing.T) {
 }
 
 func TestPreparedContextOptOutAndReplacementPrompt(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name                  string
 		off, disabled, custom bool
@@ -203,6 +211,8 @@ func TestPreparedContextOptOutAndReplacementPrompt(t *testing.T) {
 }
 
 func TestPreparedContextAliasAndBadSibling(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
 	alias := filepath.Join(t.TempDir(), "alias")
 	require.NoError(t, os.Symlink(e.Workspace, alias))
@@ -237,6 +247,8 @@ func TestPreparedContextAliasAndBadSibling(t *testing.T) {
 }
 
 func TestPreparedContextUnreadableProjectSurvivesCompaction(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "after compact"}, fakellm.Reply{Text: "recovered"}, fakellm.Reply{Text: "stable"})
 	root := ruleFile(t, e.Workspace, "AGENTS.md", "original root")
 	cfg := preparedConfig(e)
@@ -267,6 +279,8 @@ func TestPreparedContextUnreadableProjectSurvivesCompaction(t *testing.T) {
 }
 
 func TestPreparedTerminalRouteGroup(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "second"})
 	ruleFile(t, e.Workspace, "app/(admin)/AGENTS.md", "apply admin instruction")
 	ruleFile(t, e.Workspace, "app/(other)/AGENTS.md", "unrelated instruction")
@@ -289,6 +303,8 @@ func TestPreparedTerminalRouteGroup(t *testing.T) {
 }
 
 func TestPreparedCheckoutBranchBytes(t *testing.T) {
+	t.Parallel()
+
 	ok := fakellm.Reply{Text: "ok"}
 	e := newEnv(t, ok, ok, ok, ok)
 	gitIn(t, e.Workspace, "init", "-q", "-b", "start")

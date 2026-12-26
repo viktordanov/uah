@@ -26,6 +26,8 @@ import (
 // The first model response is held until discovery finishes. Even then,
 // both the direct tools and the socket use exactly the first snapshot.
 func TestEmbedded_MCPPendingUntilNextRun(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()
@@ -106,7 +108,7 @@ func TestEmbedded_MCPPendingUntilNextRun(t *testing.T) {
 func TestEmbedded_MCPWaitsForNamedTool(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__echo", `{"text":"named"}`)}}, fakellm.Reply{Text: "done"})
-	m := mcpManager(t, e, mcp.ServerConfig{Env: map[string]string{"MCPSERVER_START_DELAY": "500ms"}})
+	m := startingMCP(t, e, mcp.ServerConfig{Env: map[string]string{"MCPSERVER_START_DELAY": "500ms"}})
 	s, ev := e.open(t, e.withMCP(m, nil), "")
 	_, err := s.Submit("Call `mcp__test__echo`.")
 	require.NoError(t, err)

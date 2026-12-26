@@ -35,6 +35,7 @@ func forkStatus(turnID session.TurnID, id string, op operation.ID) sessionstore.
 }
 
 func TestCheckpointForkClearLookalike(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{contextbuilder.ToolCallRunningPayload, progressPayload + "\nprivate"} {
 		t.Run(text[:5], func(t *testing.T) { testForkLookalike(t, text) })
 	}
@@ -85,6 +86,7 @@ func testForkLookalike(t *testing.T, private string) {
 }
 
 func TestCheckpointForkClearAdvisorLookalike(t *testing.T) {
+	t.Parallel()
 	src := replaySource{tools: withAdvisor(tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName), advisorTranslator{offered: true}, 3)}
 	const private = "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn.\nprivate advisor"
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{Type: advisorPlanType, Version: advisorPlanVersion, Data: []byte(`{"call_id":"adv"}`)})
@@ -124,6 +126,7 @@ func TestCheckpointForkClearAdvisorLookalike(t *testing.T) {
 }
 
 func TestCheckpointForkClearSupersedesLegacy(t *testing.T) {
+	t.Parallel()
 	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
 	items := []sessionstore.Item{
 		input(t, "a", "secret"), turn("one"), response("one", "before", "cli"),
@@ -165,6 +168,7 @@ func TestCheckpointForkClearSupersedesLegacy(t *testing.T) {
 }
 
 func TestCheckpointForkClearOverlap(t *testing.T) {
+	t.Parallel()
 	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
 	for _, late := range []bool{false, true} {
 		items := []sessionstore.Item{
@@ -197,6 +201,7 @@ func TestCheckpointForkClearOverlap(t *testing.T) {
 }
 
 func TestCheckpointForkCancelsClearedScript(t *testing.T) {
+	t.Parallel()
 	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
 	held := forkStatus("one", "cli", "op")
 	done := sessionstore.ToolCallStatus{TurnID: "earlier", CallID: "cli", Status: tool.CallStatus{Error: "done"}}

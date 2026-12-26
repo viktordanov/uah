@@ -148,6 +148,8 @@ func TestZstd_BackgroundSummaryDoesNotRetry(t *testing.T) {
 // A failed read must not leave the next request with a partial frame.
 // Keep the first encoded body alive through reuse, as a transport may do.
 func TestZstd_IndependentStreams(t *testing.T) {
+	t.Parallel()
+
 	body := madeUpBody(4 << 20)
 	first, err := compressBody(bytes.NewReader(body), int64(len(body)))
 	require.NoError(t, err)

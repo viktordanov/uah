@@ -72,6 +72,8 @@ func openInteractivePrepared(t *testing.T, cfg embedded.Config, settings session
 }
 
 func TestPreparedClearDuringStartup(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Text: "fresh"})
 	cfg, arm, wait, resume := gatedProbe(t, e)
 	defer resume()
@@ -91,6 +93,8 @@ func TestPreparedClearDuringStartup(t *testing.T) {
 }
 
 func TestPreparedContextLiveClearBuiltTurn(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"clear", "twice", "interrupt"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
@@ -155,6 +159,8 @@ func TestPreparedContextLiveClearBuiltTurn(t *testing.T) {
 }
 
 func TestPreparedContextLiveModeBuiltTurn(t *testing.T) {
+	t.Parallel()
+
 	response, tool := make(chan struct{}), make(chan struct{})
 	finish := sync.OnceFunc(func() { close(response) })
 	defer finish()
@@ -192,6 +198,8 @@ func TestPreparedContextLiveModeBuiltTurn(t *testing.T) {
 }
 
 func TestPreparedContextClearDuringPermissionProbe(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()
@@ -229,6 +237,8 @@ func TestPreparedContextClearDuringPermissionProbe(t *testing.T) {
 }
 
 func TestPreparedContextModeDuringPermissionProbe(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()

@@ -23,6 +23,8 @@ import (
 // model as its text without the tag, followed by the image as a ViewImage
 // result, and later requests of the session carry it again.
 func TestEmbedded_SendsPastedImages(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "a square"}, fakellm.Reply{Text: "still a square"})
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 12, 8))))
@@ -66,6 +68,8 @@ func TestEmbedded_SendsPastedImages(t *testing.T) {
 // directory is gone. The image travels by reference, so the resumed session
 // still sends it, and the TUI's history loads from the new home.
 func TestEmbedded_ResumesAMigratedSession(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "a square"}, fakellm.Reply{Text: "still a square"})
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 12, 8))))
@@ -108,6 +112,8 @@ func TestEmbedded_ResumesAMigratedSession(t *testing.T) {
 // compaction removes the tool call before the message with the image, and the
 // image's ViewImage call keeps its ID in the summary request and after it.
 func TestEmbedded_APastedImageKeepsItsCallIDAcrossACompaction(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Text: "answer one"},

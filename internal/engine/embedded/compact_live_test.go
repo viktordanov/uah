@@ -32,6 +32,8 @@ func compactions(all []core.Event) (started []engine.CompactionStarted, done []e
 }
 
 func TestEmbedded_AutoCompactionCountsOutputAfterTheLastResponse(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"head -c 40000 /dev/zero | tr '\\0' x"}, InputTokens: 100},
 		fakellm.Reply{Text: "BIG"},
@@ -52,6 +54,8 @@ func TestEmbedded_AutoCompactionCountsOutputAfterTheLastResponse(t *testing.T) {
 }
 
 func TestEmbedded_AutoCompactionWithoutUsage(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}, NoUsage: true},
 		fakellm.Reply{Text: "ESTIMATED"},
@@ -66,6 +70,8 @@ func TestEmbedded_AutoCompactionWithoutUsage(t *testing.T) {
 }
 
 func TestEmbedded_AMessageDuringTheSummaryDoesNotRestartIt(t *testing.T) {
+	t.Parallel()
+
 	first, summary := make(chan struct{}), make(chan struct{})
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}, Gate: first},
@@ -106,6 +112,8 @@ func TestEmbedded_AMessageDuringTheSummaryDoesNotRestartIt(t *testing.T) {
 }
 
 func TestEmbedded_InterruptStopsTheSummary(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	t.Cleanup(func() { close(gate) })
 	e := newEnv(t,
@@ -128,6 +136,8 @@ func TestEmbedded_InterruptStopsTheSummary(t *testing.T) {
 }
 
 func TestEmbedded_AFailedSummaryStillSendsTheRequest(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "answer one"},
 		fakellm.Reply{Fail: 400, FailCode: "invalid_prompt"},
@@ -148,6 +158,8 @@ func TestEmbedded_AFailedSummaryStillSendsTheRequest(t *testing.T) {
 }
 
 func TestEmbedded_AutoCompactionStopsAfterRepeatedFailures(t *testing.T) {
+	t.Parallel()
+
 	var replies []fakellm.Reply
 	for range 3 {
 		replies = append(replies,
@@ -165,6 +177,8 @@ func TestEmbedded_AutoCompactionStopsAfterRepeatedFailures(t *testing.T) {
 }
 
 func TestEmbedded_ResumeSurvivesABadCompactionLog(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "answer one"}, fakellm.Reply{Text: "answer two"})
 	s, ev := e.open(t, e.compacting(0), "")
 	ask(t, s, ev, "first")
@@ -195,6 +209,8 @@ func TestEmbedded_ResumeSurvivesABadCompactionLog(t *testing.T) {
 // with the compaction, did not measure. Estimated, it is over the automatic
 // limit, so the run compacts it again instead of overflowing the window.
 func TestEmbedded_AStaleCompactionCompactsAgain(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"head -c 40000 /dev/zero | tr '\\0' x"}, InputTokens: 100},
 		fakellm.Reply{Text: "answer one", InputTokens: 100},
@@ -224,6 +240,8 @@ func TestEmbedded_AStaleCompactionCompactsAgain(t *testing.T) {
 // the history is estimated to be over the model's window, the request does
 // not go out, and the run ends with why.
 func TestEmbedded_AHistoryOverTheWindowIsNotSent(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"head -c 40000 /dev/zero | tr '\\0' x"}, InputTokens: 100},
 		fakellm.Reply{Text: "answer one", InputTokens: 100},

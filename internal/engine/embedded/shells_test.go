@@ -3,6 +3,8 @@ package embedded_test
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -28,13 +30,28 @@ func shellState(state string) func(core.Event) bool {
 	return func(e core.Event) bool { u, ok := e.(engine.ShellUpdated); return ok && u.State == state }
 }
 
+// untilReleased is a command that waits for the test's release, then runs
+// then: a shell that must end after something else ends when the test says,
+// not after a time that a busy machine may outlast.
+func untilReleased(then string) string {
+	return "while [ ! -e release ]; do sleep 0.02; done; " + then
+}
+
+// release lets the commands of untilReleased in the workspace go on.
+func (e *env) release(t *testing.T) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
+}
+
 // TestShells_Background: a Bash call with background returns at once with
 // the shell's ID and log, the run ends while the shell runs, and its end
 // starts a run of its own, which takes it up; Bash offers the argument and
 // the shell tools are offered.
 func TestShells_Background(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
-		shellCall("Bash", `{"command":"echo started; sleep 0.3; echo finished","background":true}`),
+		shellCall("Bash", `{"command":"echo started; `+untilReleased("echo finished")+`","background":true}`),
 		fakellm.Reply{Text: "it runs"},
 		fakellm.Reply{Text: "it finished"},
 	)
@@ -43,6 +60,7 @@ func TestShells_Background(t *testing.T) {
 	_, err := s.Submit("start the job")
 	require.NoError(t, err)
 	assert.Equal(t, "it runs", ev.finished().Answer)
+	e.release(t)
 	exited := ev.until("ShellUpdated exited", shellState(engine.ShellExited)).(engine.ShellUpdated)
 	assert.Equal(t, "it finished", ev.finished().Answer, "the shell's end started a run")
 	assert.Equal(t, "shell-1", exited.ID)
@@ -75,6 +93,8 @@ func TestShells_Background(t *testing.T) {
 // returns the shell's end without a model request in between; max_wait
 // sets its default.
 func TestShells_LongWaitStaysBlocked(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		shellCall("Bash", `{"command":"sleep 1; echo finished","background":true}`),
 		shellCall("wait_shell", `{"shell_ids":["shell-1"]}`),
@@ -97,10 +117,12 @@ func TestShells_LongWaitStaysBlocked(t *testing.T) {
 // wait_shell returns a shell's end; neither sends a notification, since
 // the agent learned the end from the call.
 func TestShells_WaitAndKill(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		shellCall("Bash", `{"command":"sleep 30","background":true}`),
 		shellCall("kill_shell", `{"shell_id":"shell-1"}`),
-		shellCall("Bash", `{"command":"sleep 0.2; echo hi","background":true}`),
+		shellCall("Bash", `{"command":"`+untilReleased("echo hi")+`","background":true}`),
 		shellCall("wait_shell", `{"shell_ids":["shell-2"]}`),
 		shellCall("wait_shell", `{"shell_ids":["shell-9"]}`),
 		fakellm.Reply{Text: "done"},
@@ -109,6 +131,8 @@ func TestShells_WaitAndKill(t *testing.T) {
 
 	_, err := s.Submit("run them")
 	require.NoError(t, err)
+	ev.until("the wait for shell-2", func(e core.Event) bool { v, ok := e.(core.ToolStarted); return ok && v.Name == "wait_shell" })
+	e.release(t)
 	assert.Equal(t, "done", ev.finished().Answer)
 
 	reqs := e.llm.Requests()
@@ -137,6 +161,8 @@ func TestShells_WaitAndKill(t *testing.T) {
 
 // TestShells_StopWithTheSession: closing the session stops its shells.
 func TestShells_StopWithTheSession(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		shellCall("Bash", `{"command":"sleep 30","background":true}`),
 		fakellm.Reply{Text: "started"},
@@ -160,6 +186,8 @@ func TestShells_StopWithTheSession(t *testing.T) {
 // TestShells_StopFromTheUser: a shell the user stops tells the agent, in a
 // run its end starts.
 func TestShells_StopFromTheUser(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		shellCall("Bash", `{"command":"sleep 30","background":true}`),
 		fakellm.Reply{Text: "started"},
@@ -184,6 +212,8 @@ func TestShells_StopFromTheUser(t *testing.T) {
 // offers no background argument and no shell tools, and a session with a
 // background call still loads under it.
 func TestShells_PolicyLeavesThemOut(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		shellCall("Bash", `{"command":"sleep 30","background":true}`), // stopped with its session: no end to take up
 		fakellm.Reply{Text: "started"},

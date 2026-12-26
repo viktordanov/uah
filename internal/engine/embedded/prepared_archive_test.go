@@ -39,6 +39,8 @@ func projectSetup(t *testing.T, e *env, global ...string) (embedded.Config, sess
 }
 
 func TestPreparedContextProjectArchive(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "start"}, fakellm.Reply{Text: "unchanged"}, applyPatch(apiPatch)[0], fakellm.Reply{Text: "blocked"}, fakellm.Reply{Text: "again"}, fakellm.Reply{Text: "repaired"})
 	global := ruleFile(t, t.TempDir(), "user.md", "private user instructions")
 	guide := ruleFile(t, e.Workspace, "guide.md", "archive-only policy")
@@ -92,6 +94,8 @@ func TestPreparedContextProjectArchive(t *testing.T) {
 const unavailableProject = "No verified copy of the workspace instructions is available."
 
 func TestPreparedContextProjectArchiveFailedClear(t *testing.T) {
+	t.Parallel()
+
 	for _, when := range []string{"reopen", "idle", "live"} {
 		t.Run(when, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -158,6 +162,8 @@ func TestPreparedContextProjectArchiveFailedClear(t *testing.T) {
 }
 
 func TestPreparedContextProjectArchiveBarriers(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{
 		"legacy", "damaged", "wrong baseline", "moved", "replaced", "stale scope", "opt out", "replacement prompt", "disable preparation", "removed", "superseded",
 		"damaged clear", "moved clear", "replaced clear", "stale scope clear", "opt out clear", "replacement prompt clear",
@@ -256,6 +262,8 @@ func TestPreparedContextProjectArchiveBarriers(t *testing.T) {
 }
 
 func TestPreparedContextProjectArchiveHistory(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"idle clear", "live clear", "changed live clear", "same host", "rewind", "compact before", "compact after"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})

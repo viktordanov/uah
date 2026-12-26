@@ -71,6 +71,8 @@ func testScriptOptIn(t *testing.T, bin string) {
 }
 
 func TestScriptHookRequest(t *testing.T) {
+	t.Parallel()
+
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}

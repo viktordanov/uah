@@ -29,6 +29,8 @@ func (r resultRenderer) TranslateResult(id string, _ tool.CallStatus, _ []operat
 }
 
 func TestCheckpointRendersActiveOutputWithCurrentTool(t *testing.T) {
+	t.Parallel()
+
 	op := operation.Operation{ID: "op", Status: operation.StatusCompleted}
 	call := llm.ToolCall{CallID: "call", Name: tool.ViewImageName, Arguments: "{}"}
 	items := []sessionstore.Item{
@@ -54,6 +56,8 @@ func TestCheckpointRendersActiveOutputWithCurrentTool(t *testing.T) {
 }
 
 func TestCheckpointRecentInputsHonorTailAndBudget(t *testing.T) {
+	t.Parallel()
+
 	input := func(seq int, text string) sessionstore.Item {
 		t.Helper()
 		payload, err := json.Marshal(text)
@@ -90,6 +94,8 @@ func TestCheckpointRecentInputsHonorTailAndBudget(t *testing.T) {
 }
 
 func TestCheckpointTaskIndexBounds(t *testing.T) {
+	t.Parallel()
+
 	var words []string
 	for i := range 32 {
 		words = append(words, strconv.Itoa(i)+"/"+strings.Repeat("a", 512))

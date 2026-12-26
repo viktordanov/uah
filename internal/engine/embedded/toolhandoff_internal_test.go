@@ -12,6 +12,8 @@ import (
 )
 
 func TestRetryWakesIdentity(t *testing.T) {
+	t.Parallel()
+
 	store, err := localfile.New(t.TempDir())
 	require.NoError(t, err)
 	_, err = store.Create(t.Context(), "s")
@@ -48,6 +50,8 @@ func TestRetryWakesIdentity(t *testing.T) {
 }
 
 func TestReportInputSelection(t *testing.T) {
+	t.Parallel()
+
 	task := core.UserInput{ID: "user", Text: "$triage @docs private/x.go"}
 	for _, id := range []string{"uah-report-24ac8b9b-1769-49d5-b5d0-38413385137d", uahsession.InjectedIDPrefix + "alert"} {
 		report := task
@@ -64,6 +68,8 @@ func TestReportInputSelection(t *testing.T) {
 }
 
 func TestHookContextDiscovery(t *testing.T) {
+	t.Parallel()
+
 	const prompt = "docs"
 	const full = prompt + "\n\nother $triage private/x.go"
 	m := core.UserInput{ID: "uah-submitted-4-9734e6f4-b6fc-4dcf-9709-3b46bb28d760", Text: full}

@@ -21,6 +21,8 @@ import (
 )
 
 func TestAnswerSideCodexBoundedAndIndependent(t *testing.T) {
+	t.Parallel()
+
 	env := harnesstest.NewEnv(t)
 	e := New(Config{Provider: "openai-codex", StateDir: env.StateDir, Getenv: env.Getenv})
 	srv := fakellm.New(t,
@@ -61,6 +63,8 @@ func TestAnswerSideCodexBoundedAndIndependent(t *testing.T) {
 }
 
 func TestSideInputBounds(t *testing.T) {
+	t.Parallel()
+
 	for _, in := range []engine.SideInput{
 		{}, {Question: strings.Repeat("q", engine.SideQuestionBytes+1)},
 		{Question: "\xff"},
@@ -80,6 +84,8 @@ func TestSideInputBounds(t *testing.T) {
 }
 
 func TestSideFullBudgetOnWire(t *testing.T) {
+	t.Parallel()
+
 	input := engine.SideInput{Question: strings.Repeat("q", engine.SideQuestionBytes)}
 	for i := range engine.SideExcerptMessages {
 		input.Excerpt = append(input.Excerpt, engine.SideMessage{Assistant: i%2 == 1, Text: strings.Repeat("e", engine.SideExcerptBytes/engine.SideExcerptMessages)})
@@ -128,6 +134,8 @@ func TestSideFullBudgetOnWire(t *testing.T) {
 }
 
 func TestSideResponseWireLimit(t *testing.T) {
+	t.Parallel()
+
 	payload := strings.Repeat("a", sideResponseBytes+1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

@@ -52,6 +52,29 @@ func WatchSyncs(t *testing.T) func(name string) []int64 {
 	}
 }
 
+// startHooks are the functions addStart added, by their own address.
+var startHooks sync.Map
+
+var installStartHooks = sync.OnceFunc(func() {
+	all := func(w *wiring, a *agent) {
+		startHooks.Range(func(_, hook any) bool {
+			hook.(func(*wiring, *agent))(w, a)
+
+			return true
+		})
+	}
+	onStart.Store(&all)
+})
+
+// addStart calls hook at each run's start until remove, alongside the hooks
+// of the tests that run at the same time. A hook sees their runs too.
+func addStart(hook func(*wiring, *agent)) (remove func()) {
+	installStartHooks()
+	startHooks.Store(&hook, hook)
+
+	return func() { startHooks.Delete(&hook) }
+}
+
 // WatchRuns watches the runs that start in workspace until the test ends,
 // and returns how many of them a collection leaves reachable: their
 // wiring, agent, or model client.
@@ -68,8 +91,7 @@ func WatchRuns(t *testing.T, workspace string) func() int {
 		held = append(held, func() bool { return wp.Value() != nil || ap.Value() != nil || sp.Value() != nil })
 		mu.Unlock()
 	}
-	onStart.Store(&hook)
-	t.Cleanup(func() { onStart.Store(nil) })
+	t.Cleanup(addStart(hook))
 
 	return func() int {
 		runtime.GC()

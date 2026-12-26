@@ -17,6 +17,8 @@ import (
 )
 
 func TestAdaptiveRoute(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: "x"}}
 	}
@@ -49,6 +51,8 @@ func TestAdaptiveRoute(t *testing.T) {
 }
 
 func TestLowerEffort(t *testing.T) {
+	t.Parallel()
+
 	for in, want := range map[llm.ReasoningEffort][2]llm.ReasoningEffort{
 		"low": {"low", "low"}, "medium": {"low", "low"}, "high": {"medium", "low"}, "xhigh": {"high", "medium"}, "max": {"xhigh", "high"},
 	} {
@@ -60,6 +64,8 @@ func TestLowerEffort(t *testing.T) {
 }
 
 func TestEffortUpdate(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: "x"}}
 	}
@@ -113,6 +119,8 @@ func (*recordingClient) Close() error { return nil }
 // it covers, and the requests after it carry the effort they last set, as
 // Codex sets a new baseline; the updates after it still apply.
 func TestEffortUpdate_CompactionPinsTheRequest(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 	}

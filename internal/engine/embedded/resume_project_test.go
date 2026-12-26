@@ -15,6 +15,8 @@ import (
 // though the model received the project text only in its host prompt.
 // Reopening rebuilds that prompt and must not lose a verified include.
 func TestCheckpointStartupInstructions(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"user inside workspace", "missing", "clear after failure", "after clear", "unchanged clear", "new workspace", "removed", "unchanged", "off before checkpoint", "off after checkpoint"} {
 		t.Run(kind, func(t *testing.T) {
 			ok := fakellm.Reply{Text: "ok"}

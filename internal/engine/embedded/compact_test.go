@@ -42,6 +42,8 @@ func ask(t *testing.T, s interface {
 }
 
 func TestEmbedded_CompactKeepsUserMessagesAndResumes(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Text: "answer one"},
@@ -108,6 +110,8 @@ func TestEmbedded_CompactKeepsUserMessagesAndResumes(t *testing.T) {
 }
 
 func TestEmbedded_AutoCompactsAtTheThreshold(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}, InputTokens: 250_000},
 		fakellm.Reply{Text: "AUTO"},
@@ -138,6 +142,8 @@ func TestEmbedded_AutoCompactsAtTheThreshold(t *testing.T) {
 }
 
 func TestEmbedded_NoAutoCompactionBelowTheThreshold(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Commands: []string{"echo one"}, InputTokens: 200_000}, fakellm.Reply{Text: "done"})
 	s, ev := e.open(t, e.compacting(90), "")
 	ask(t, s, ev, "first")
@@ -146,6 +152,8 @@ func TestEmbedded_NoAutoCompactionBelowTheThreshold(t *testing.T) {
 }
 
 func TestEmbedded_CompactsALiveRun(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}, Gate: gate},
@@ -168,6 +176,8 @@ func TestEmbedded_CompactsALiveRun(t *testing.T) {
 }
 
 func TestEmbedded_BeforeCompactCanStopIt(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "answer one"}, fakellm.Reply{Text: "answer two"})
 	var gotSession string
 	var gotTrigger compaction.Trigger
@@ -192,6 +202,8 @@ func TestEmbedded_BeforeCompactCanStopIt(t *testing.T) {
 }
 
 func TestEmbedded_TheSummaryCarriesTheStateLedger(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"cat notes.md; echo boom >&2; exit 3"}},
 		fakellm.Reply{Text: "answer one"},
@@ -216,6 +228,8 @@ func TestEmbedded_TheSummaryCarriesTheStateLedger(t *testing.T) {
 }
 
 func TestEmbedded_AutoCompactionElidesOldOutputsFirst(t *testing.T) {
+	t.Parallel()
+
 	big := "head -c 8000 /dev/zero | tr '\\0' x"
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{big}},
@@ -258,6 +272,8 @@ func TestEmbedded_AutoCompactionElidesOldOutputsFirst(t *testing.T) {
 }
 
 func TestEmbedded_ASummaryKeepsTheLastCallsVerbatim(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Commands: []string{"echo two"}},

@@ -31,6 +31,8 @@ import (
 //
 // UAH_PROBE_MODEL overrides the model (default gpt-6.1-sol).
 func TestProbeRemoteCompaction(t *testing.T) {
+	t.Parallel()
+
 	login, err := codexauth.Open(os.Getenv)
 	require.NoError(t, err)
 	hc := codexHTTPClient(ClientConfig{}, login, openaicodex.BaseURL)
