@@ -15,6 +15,11 @@ The [docs selection rules](../README.memoria.toml) skip temporary `docs/ledger/R
 A ledger change can make the docs index pending even when its description is still accurate. Review that file against the change. A new evidence folder with a README needs a link in its parent index. Keep `files=` paths current when material moves. A current lock establishes review of these inputs. It cannot certify that a design shipped or that a ledger condition passed.
 
 A section's `files=` must name files that its README covers, never another README or a file in a handed-off folder.
+Map each covered file to the section that describes it. A change to an unmapped file needs a full review of every source. If no section describes a file, leave it unmapped.
+An entry is a path, a pattern such as `internal/images/**` or `cmd/uah/sessions*.go`, or an exclusion such as `!.github/workflows/memoria.yml`. A focused review reads every literal path of a suggested section, but only the changed matches of a pattern. After a file is added, removed or renamed, the next review is still a full one.
+
+The [section guide](sections.md) still says not to use globs, which was true before Memoria 0.9. Correct it with the next change to the guidance. Any edit to that guide or to the [writing rules](writing.md) makes the next review of every README a full one, so collect such edits.
+
 The root [configuration](../../memoria.toml) normally excludes Go tests and fixtures. It includes the agent benchmark’s task definitions, setup scripts, generators, services and MCP server. The [performance guide’s local configuration](../../tools/perf/README.memoria.toml) includes the drivers for concurrent processes and runtime benchmarks. These files implement documented commands. Changes to them trigger a review of the owning guide.
 
 ## When CI fails

@@ -1,4 +1,4 @@
-<!-- memoria:section id="overview" files="cmd/uah/main.go cmd/uah/tool.go go.mod .github/workflows/memoria.yml .github/memoria-workflows/memoria.yml.json" -->
+<!-- memoria:section id="overview" files="cmd/uah/main.go cmd/uah/tool.go cmd/uah/hooks.go cmd/uah/stats*.go cmd/uah/stream*.go internal/app/persistent.go internal/contextusage/*.go go.mod .github/workflows/memoria.yml .github/memoria-workflows/memoria.yml.json" -->
 # uah
 
 <p align="center">
@@ -58,7 +58,7 @@ Contents:
 
 ---
 
-<!-- memoria:section id="usage" files="cmd/uah/exec.go cmd/uah/stream_activity.go cmd/uah/main.go cmd/uah/models.go cmd/uah/run.go cmd/uah/review.go cmd/uah/reviewjson.go cmd/uah/reviewtext.go cmd/uah/resume.go cmd/uah/sessions.go cmd/uah/sessionsdu.go cmd/uah/sessionsprune.go cmd/uah/usageprune.go cmd/uah/sessionsrm.go internal/app/sessionid.go internal/app/resumed.go cmd/uah/tui.go cmd/uah/tuiconfig.go cmd/uah/print.go cmd/uah/completion.go cmd/uah/doctor.go internal/app/doctor.go internal/app/doctorchecks.go cmd/uah/flags.go cmd/uah/prompts.go internal/images/images.go internal/images/store.go internal/images/paths.go internal/images/clipboard/clipboard.go internal/images/clipboard/macos.go internal/images/clipboard/linux.go internal/images/clipboard/write.go internal/app/usershell.go internal/usershell/usershell.go internal/usershell/record.go internal/usershell/capture.go cmd/uah/usage.go internal/app/planusage.go cmd/uah/exit.go internal/codereview/codereview.go internal/codereview/output.go internal/codereview/recovery.go internal/codereview/display.go internal/codereview/validity.go internal/gitdiff/diff.go internal/gitdiff/refs.go internal/gitdiff/review.go internal/gitdiff/reviewgit.go internal/gitdiff/reviewmodules.go internal/gitdiff/reviewlines.go internal/history/history.go internal/history/recorder.go" -->
+<!-- memoria:section id="usage" files="cmd/uah/main.go cmd/uah/flags.go cmd/uah/exec.go cmd/uah/run.go cmd/uah/exit.go cmd/uah/print.go cmd/uah/tui*.go cmd/uah/models.go cmd/uah/resume.go cmd/uah/review*.go cmd/uah/sessions*.go cmd/uah/usage*.go cmd/uah/mcp*.go cmd/uah/prompts.go cmd/uah/completion.go cmd/uah/doctor.go internal/app/doctor*.go internal/app/mcpcli.go internal/app/planusage.go internal/app/resumed.go internal/app/sessionid.go internal/app/usershell.go internal/usershell/*.go internal/images/** internal/history/*.go internal/gitdiff/*.go internal/codereview/*.go" -->
 ## Where to start
 
 - **Trying uah for the first time:** [Get started](#get-started), then the [keys](#keys).
@@ -168,7 +168,7 @@ uah keeps everything of its own in `~/.uah`, not `~/.codex`; the [configuration]
 
 ---
 
-<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go internal/app/context.go internal/systemskills/skills/uah-customization/SKILL.md" -->
+<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go internal/app/context.go internal/shellenv/*.go internal/systemskills/**" -->
 ## Context preparation
 
 Every new session, a subagent's included, starts with one message of facts the model would otherwise learn by failing: which shell runs its commands and which constructs break there (fish, zsh, macOS's bash 3.2, BSD flags), what the sandbox lets it write and where its private `$TMPDIR` is, the git branch and status, which AGENTS.md and CLAUDE.md files are already loaded, and how to size command output. In the agent benchmark, v1.8.0 took 13% less wall time and ran 39% fewer failed commands than v1.7.5, which had no such message.
@@ -197,7 +197,7 @@ The [context preparation guide](docs/context-preparation.md) explains the module
 
 ---
 
-<!-- memoria:section id="configuration" files="internal/config/config.go internal/config/layers.go internal/config/merge.go cmd/uah/flags.go cmd/uah/config.go cmd/uah/configupdate.go internal/config/keys.go internal/config/transcript.go internal/config/newsettings.go internal/config/update.go internal/app/resolve.go internal/app/setup.go internal/app/catalog_defaults.go internal/app/defaultmodel.go internal/app/explain.go internal/app/explain_files.go internal/app/compaction.go internal/app/configedit.go internal/app/websearch.go internal/config/edit.go internal/config/legacy.go internal/home/home.go internal/home/migrate/migrate.go .uah/config.toml internal/toolpolicy/toolpolicy.go" -->
+<!-- memoria:section id="configuration" files=".uah/config.toml cmd/uah/flags.go cmd/uah/config*.go cmd/uah/newsettings.go internal/config/** internal/home/** internal/toolpolicy/*.go internal/app/resolve.go internal/app/setup.go internal/app/catalog_defaults.go internal/app/defaultmodel.go internal/app/explain*.go internal/app/configedit.go internal/app/agents.go internal/app/approvals.go internal/app/compaction.go internal/app/mcp.go internal/app/mode.go internal/app/models.go internal/app/review.go internal/app/stateignore.go internal/app/verbosity.go internal/app/websearch.go" -->
 ## Configuration
 
 Everything uah reads and writes lives in `~/.uah`, as Codex keeps `~/.codex`: the configuration, command rules, `AGENTS.md`, agents, prompts, skills, hook trust, MCP credentials, sessions, run records, the session index, prompt history, pasted images, the model cache, and logs. `UAH_HOME` names another home; `--config` (`UAH_CONFIG`) and `--state-dir` (`UAH_STATE_DIR`) move just the user file or the state.
@@ -265,7 +265,7 @@ This repository's own [.uah/config.toml](.uah/config.toml) is a working project 
 
 ---
 
-<!-- memoria:section id="development" files="AGENTS.md CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/bug.md .github/ISSUE_TEMPLATE/idea.md .github/workflows/pr-description.yml scripts/memoria-pin scripts/lint scripts/ci-wait scripts/release-check.sh .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
+<!-- memoria:section id="development" files="AGENTS.md CONTRIBUTING.md .golangci.yml .github/** !.github/workflows/memoria.yml !.github/memoria-workflows/** scripts/* testing/** cmd/uah/compaction*.go" -->
 ## Development
 
 See [Contributing](CONTRIBUTING.md) to report a bug, suggest an idea or open a pull request. Drafts are welcome. For a PR ready for review, fill in **Change** and **Checks** in the [template](.github/pull_request_template.md).
@@ -335,7 +335,7 @@ Each part of uah is documented next to its code:
 
 ---
 
-<!-- memoria:section id="credits" files="LICENSE NOTICE THIRD_PARTY_NOTICES.md" -->
+<!-- memoria:section id="credits" files="LICENSE NOTICE THIRD_PARTY_NOTICES.md internal/codereview/prompts/* internal/cmdparse/*.go" -->
 ## License and acknowledgements
 
 uah is licensed under the [Apache License, Version 2.0](LICENSE).
