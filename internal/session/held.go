@@ -12,6 +12,7 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/codereview"
+	"github.com/viktordanov/uah/internal/usershell"
 )
 
 // The held messages (a /review's hand-over, a `!` command's record, a goal
@@ -74,8 +75,12 @@ func (s *Session) restoreHeld(sc Sidecar) {
 	ids := sc.heldIDs()
 	for i, text := range sc.Held {
 		id := ids[i]
+		unmarked := id == "" || heldPrefix(id) == reportIDPrefix
 		if id == "" {
 			id = uuid.NewString()
+		}
+		if _, record := usershell.Parse(text); record && unmarked { // an older uah's
+			id = shellIDPrefix + strings.TrimPrefix(id, reportIDPrefix)
 		}
 		s.held = append(s.held, core.UserInput{ID: id, Text: text})
 		switch {
