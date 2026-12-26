@@ -415,9 +415,11 @@ func pruneTerminal(t *testing.T, env []string, answer string, flags ...string) s
 	cmd.Env = append(os.Environ(), env...)
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, &stderr
-	require.NoError(t, cmd.Start())
+	// Before the start: the terminal echoes the answer at once, so later it
+	// could land anywhere in the output.
 	_, err = master.WriteString(answer)
 	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
 	err = cmd.Wait()
 	require.NoError(t, err, stderr.String())
 	// Darwin may discard unread output on the last close. Mark the end
