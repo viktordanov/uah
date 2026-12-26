@@ -436,8 +436,8 @@ func TestRunAdvisorCommand_Group(t *testing.T) {
 		// A busy machine may need longer than the first limit to start it.
 		for limit := 300 * time.Millisecond; ; limit *= 4 {
 			dir := t.TempDir()
-			ctx, stop := context.WithTimeout(t.Context(), limit)
 			start := time.Now()
+			ctx, stop := context.WithTimeout(t.Context(), limit)
 			_, err := runSh(t, ctx, script, dir, nil)
 			took := time.Since(start)
 			stop()
