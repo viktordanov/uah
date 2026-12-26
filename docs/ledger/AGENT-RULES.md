@@ -16,7 +16,7 @@ Use the [import and size rules](../documentation/architecture.md#import-directio
 
 Use `<verb>(<area>): <imperative>` with `feat`, `fix`, `refactor`, `chore` or `wip`. Use a lowercase message without a trailing period or trailers. Name the bug in a review fix. Keep one logical change per commit, `chore(ledger): …` for ledger updates. Keep the `1eaf` post-commit hook enabled.
 
-Quote globs and URLs in shell commands, since zsh stops at a pattern that matches nothing. After a push, start `scripts/ci-wait <commit>` in the background and go on with other work. It reports once, when CI has passed or at the first failure.
+Quote globs and URLs in shell commands, since zsh stops at a pattern that matches nothing. After a push to `main`, start `scripts/ci-wait <commit>` in the background and go on with other work. It reports once, when CI has passed or at the first failure. A push to another branch starts no CI.
 
 ## Build caches
 
