@@ -93,9 +93,10 @@ func CurrentCheckout(ctx context.Context, workspace string) Checkout {
 }
 
 // outsideGit reports that no repository can hold the workspace: neither it
-// nor a folder above it has a .git entry, and no variable names one. That
-// is every request's answer in a plain folder, without starting git. In any
-// doubt it reports false, and git decides.
+// nor a folder above it has a .git entry or, as a Git directory itself, a
+// HEAD, and no variable names one. That is every request's answer in a plain
+// folder, without starting git. In any doubt it reports false, and git
+// decides.
 func outsideGit(workspace string) bool {
 	if os.Getenv("GIT_DIR") != "" {
 		return false
@@ -105,8 +106,10 @@ func outsideGit(workspace string) bool {
 		return false
 	}
 	for {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, fs.ErrNotExist) {
-			return false
+		for _, name := range []string{".git", "HEAD"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+				return false
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
