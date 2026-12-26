@@ -192,6 +192,26 @@ func TestWrapSeatbeltNetwork(t *testing.T) {
 	assert.Equal(t, "sandbox network ok", out)
 }
 
+// goCacheOutside returns a filled Go build cache that p does not make
+// writable: the one in use, as the default ~/Library/Caches/go-build, or a
+// new one when GOCACHE puts it in a writable root, such as /tmp.
+func goCacheOutside(t *testing.T, goBin string, p sandbox.Policy) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), goBin, "env", "GOCACHE").Output()
+	require.NoError(t, err)
+	cache := strings.TrimSpace(string(out))
+	if !p.CanWrite(cache) {
+		return cache
+	}
+	cache = filepath.Join(outsideDir(t), "go-build")
+	fill := exec.CommandContext(t.Context(), goBin, "build", "fmt")
+	fill.Dir, fill.Env = p.Workspace, append(os.Environ(), "GOCACHE="+cache)
+	filled, err := fill.CombinedOutput()
+	require.NoError(t, err, string(filled))
+
+	return cache
+}
+
 // TestWrapSeatbeltGoBuild records how go build behaves in workspace-write.
 // The default GOCACHE (~/Library/Caches/go-build) is not writable, yet go
 // build still succeeds: Go reads the cache and ignores failed cache writes,
@@ -212,10 +232,11 @@ func TestWrapSeatbeltGoBuild(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(ws, "main.go"), []byte(main), 0o600))
 	p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws}
 	build := goBin + " env GOCACHE && " + goBin + " build -o hello . && ./hello"
+	env := []string{"GOCACHE=" + goCacheOutside(t, goBin, p)}
 
-	code, out := run(t, p, `touch "$(`+goBin+` env GOCACHE)/uah-sandbox-probe"`, nil, nil)
+	code, out := run(t, p, `touch "$(`+goBin+` env GOCACHE)/uah-sandbox-probe"`, env, nil)
 	assert.NotZero(t, code, "the default GOCACHE should not be writable: %s", out)
-	code, out = run(t, p, build, nil, nil)
+	code, out = run(t, p, build, env, nil)
 	t.Logf("default GOCACHE: exit %d\n%s", code, out)
 	assert.Zero(t, code, "go build with a read-only GOCACHE: %s", out)
 }
