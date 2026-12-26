@@ -150,8 +150,12 @@ func (keyringStore) Save(c Credentials) error {
 	return nil
 }
 
-// Replace checks and saves in two steps: the keyring has no lock.
 func (s keyringStore) Replace(old, next Credentials) (bool, error) {
+	return checkAndSave(s, old, next) // the keyring has no lock
+}
+
+// checkAndSave is Replace in two steps, for a store without a lock.
+func checkAndSave(s CredentialStore, old, next Credentials) (bool, error) {
 	current, err := s.Load(old.ServerName, old.ServerURL)
 	if errors.Is(err, ErrNoCredentials) || err == nil && !sameLogin(current, old) {
 		return false, nil
@@ -204,13 +208,16 @@ func (s autoStore) Save(c Credentials) error {
 	return nil
 }
 
-// Replace replaces the login where Load finds it.
+// Replace replaces a login in the file under its lock. One in the keyring,
+// or in a file it cannot write, it saves as Save does.
 func (s autoStore) Replace(old, next Credentials) (bool, error) {
 	if _, err := s.keyring.Load(old.ServerName, old.ServerURL); err != nil {
-		return s.file.Replace(old, next) // the file store's own error
+		if replaced, err := s.file.Replace(old, next); err == nil {
+			return replaced, nil
+		}
 	}
 
-	return s.keyring.Replace(old, next) // the keyring's own error
+	return checkAndSave(s, old, next)
 }
 
 func (s autoStore) Delete(server, url string) (bool, error) {
@@ -307,6 +314,9 @@ func (s *FileStore) Save(c Credentials) error {
 }
 
 func (s *FileStore) Replace(old, next Credentials) (replaced bool, err error) {
+	if s.empty() {
+		return false, nil
+	}
 	err = s.edit(func(all map[string]Credentials) bool {
 		key := storeKey(old.ServerName, old.ServerURL)
 		current, ok := all[key]
@@ -321,8 +331,8 @@ func (s *FileStore) Replace(old, next Credentials) (replaced bool, err error) {
 }
 
 func (s *FileStore) Delete(server, url string) (deleted bool, err error) {
-	if _, err := os.Stat(s.Path); errors.Is(err, os.ErrNotExist) {
-		return false, nil // edit would create the folder
+	if s.empty() {
+		return false, nil
 	}
 	err = s.edit(func(all map[string]Credentials) bool {
 		key := storeKey(server, url)
@@ -333,6 +343,14 @@ func (s *FileStore) Delete(server, url string) (deleted bool, err error) {
 	})
 
 	return deleted && err == nil, err
+}
+
+// empty reports whether no login is saved: there is no file to edit, no
+// folder to create for it, and no lock to wait for.
+func (s *FileStore) empty() bool {
+	_, err := os.Stat(s.Path)
+
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // edit writes what change makes of the saved logins, if it reports a
