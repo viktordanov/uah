@@ -61,6 +61,7 @@ func TestSession_ModeAppliesLive(t *testing.T) {
 	_, err := h.s.Submit("go")
 	require.NoError(t, err)
 	run := <-h.eng.started
+	<-run.opts.Started // a change before that waits for the run
 
 	applied, err := h.s.SetSettings(settings().WithMode(approval.ModeReadOnly))
 
