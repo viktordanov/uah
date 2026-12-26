@@ -18,7 +18,7 @@ The task guides cover using and configuring uah. The project model connects desi
 | Check a performance claim | [Evidence and baselines](design/performance.md), [studies](#performance-studies) and [tools](../tools/README.md) |
 | Release or check a past build | [Release guide](releasing.md), [Homebrew and AUR](releasing-packages.md) and [release evidence](releases.md) |
 
-Use the [agent index](../AGENTS.md) for shared CTX skills and [local rules](ledger/AGENT-RULES.md) for uah. [Verification](agents/changes.md) covers tests and review. For documentation changes, follow [Memoria](documentation/memoria.md), [writing guidance](documentation/writing.md) and [section IDs](documentation/sections.md).
+Use the [agent index](../AGENTS.md) for shared CTX skills and [local rules](ledger/AGENT-RULES.md) for uah. [Verification](agents/changes.md) covers tests and review. For documentation changes, follow the [writing guidance](documentation/writing.md).
 <!-- /memoria:section -->
 
 <!-- memoria:section id="development" files="ledger/AGENT-RULES.md ledger/LEDGER.md ledger/BUGS.md ledger/RESEARCH.md" -->

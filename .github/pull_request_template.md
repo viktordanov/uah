@@ -5,7 +5,6 @@
 
 ## Checks
 
-<!-- What did you run or try, and what happened? Include failures or reasons for skipping checks.
-     For pending docs, run scripts/memoria-pin review and name the documents. -->
+<!-- What did you run or try, and what happened? Include failures or reasons for skipping checks. -->
 
 <!-- Need help? Add a "## Handoff" section with what works and where someone could pick up. -->

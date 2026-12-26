@@ -22,8 +22,8 @@ The lead maintains the release draft on main. Keep implementation and pin change
 
 - [ ] Scope and library pins confirmed. Record the previous tag and any exclusions.
 - [ ] Changelog, measurements and title checked against the final diff.
-- [ ] Candidate commit recorded. Preflight, build, tests, lint, Memoria and host archive passed.
-- [ ] Publication approved. Main CI and documentation passed on that commit. Check agentbench if triggered.
+- [ ] Candidate commit recorded. Preflight, build, tests, lint and host archive passed.
+- [ ] Publication approved. Main CI passed on that commit. Check agentbench if triggered.
 - [ ] Tag and release body verified. All four archives and checksums verified.
 - [ ] Homebrew tested and published. AUR built and staged. Record signing status separately.
 - [ ] Ledger updated, draft links replaced, draft removed and scratch cleaned.
@@ -78,7 +78,7 @@ In uah, set `module=github.com/viktordanov/uah-core`. Remove the local replaceme
 
 For changed pins, verify them in a fresh clone outside `/tmp`, away from sibling libraries and any parent `go.work`. The sandbox fixture needs the checkout and `/tmp` to be separate roots. The agentbench services can discover an enclosing Go workspace. Copy in the proposed pins and checksums. Run `go build ./...` and `go test ./...` there with `GOWORK=off GOFLAGS=-mod=readonly`.
 
-Commit the final pins, notes and any title updates with their [Memoria reviews](documentation/memoria.md#review-loop). If the pins are unchanged, go straight from preparing the release to checking the completed candidate.
+Commit the final pins, notes and any title updates. If the pins are unchanged, go straight from preparing the release to checking the completed candidate.
 
 ## 3. Check the release candidate
 
@@ -100,7 +100,6 @@ export GOWORK=off GOFLAGS=-mod=readonly
 go build ./...
 go test -race -count=1 ./...
 scripts/lint
-scripts/memoria-pin check
 git merge-tree --write-tree main "$candidate"
 ```
 
@@ -116,7 +115,7 @@ Unpack the archive for the host and run its `uah --version`. Expect `uah version
 
 ## 5. Publish main, then the tag
 
-Fetch again and run `scripts/release-check.sh "$version"`. Match its commit with `$candidate`. Fast-forward a clean `main` to that exact commit and push only `main`. Run `scripts/ci-wait "$candidate"` in the background. It waits for **CI** and **Memoria documentation** on that commit and reports once. If the agentbench workflow or `tools/agentbench/` changed in the push, run `scripts/ci-wait "$candidate" CI "Memoria documentation" "agentbench tasks"` instead.
+Fetch again and run `scripts/release-check.sh "$version"`. Match its commit with `$candidate`. Fast-forward a clean `main` to that exact commit and push only `main`. Run `scripts/ci-wait "$candidate"` in the background. It waits for **CI** on that commit and reports once. If the agentbench workflow or `tools/agentbench/` changed in the push, run `scripts/ci-wait "$candidate" CI "agentbench tasks"` instead.
 
 After the checks pass, verify that both main refs still point to the tested commit. Tag the recorded commit explicitly.
 
@@ -128,7 +127,7 @@ git fetch origin --tags &&
   git push origin "$tag"
 ```
 
-Run `scripts/ci-wait "$tag" "Release assets"` in the background and let the workflow create the release. Check the tag’s Memoria run with `gh run list --branch "$tag"`. Replace the generated text with the reviewed body and verify it on GitHub before updating either package.
+Run `scripts/ci-wait "$tag" "Release assets"` in the background and let the workflow create the release. Replace the generated text with the reviewed body and verify it on GitHub before updating either package.
 
 ```sh
 test -s "$notes" && gh release edit "$tag" --notes-file "$notes"
@@ -139,6 +138,6 @@ gh release view "$tag" --json tagName,body,assets
 
 Follow [Homebrew and AUR](releasing-packages.md). Verify all four published archives by filename. Audit, upgrade and test Homebrew before pushing the tap. Leave only `PKGBUILD` and `.SRCINFO` staged on `minima` for the owner to sign.
 
-After verifying the tag, published notes and archives, replace links to the draft with the release URL and delete the draft in the ledger follow-up. Check `git grep -F "RELEASE-${version%.*}.md" -- '*.md'` for remaining references. Keep measurements and reproduction steps with their [design study](design/performance.md). Link to the public result from the relevant ledger outcome. Review Memoria again. Remove owned scratch and accepted worktrees when they are no longer in use.
+After verifying the tag, published notes and archives, replace links to the draft with the release URL and delete the draft in the ledger follow-up. Check `git grep -F "RELEASE-${version%.*}.md" -- '*.md'` for remaining references. Keep measurements and reproduction steps with their [design study](design/performance.md). Link to the public result from the relevant ledger outcome. Remove owned scratch and accepted worktrees when they are no longer in use.
 
 Record the tags, commits, release links, workflow IDs and reruns, proxy and checksum results, measurements, package status, signing commands, gaps and local-only commits in the handoff. See [past release evidence](releases.md) for examples. Include elapsed time for local checks, CI, packaging and distribution so the next release can target the longest wait.

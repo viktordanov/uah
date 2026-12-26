@@ -2,9 +2,8 @@
 # Build and package the release archives for one version.
 #
 # Each archive holds one versioned directory with uah, LICENSE, NOTICE, and
-# THIRD_PARTY_NOTICES.md, and has a .sha256 sidecar. The layout follows
-# rs-memoria's release archives, which the Homebrew tap and the AUR package
-# already read.
+# THIRD_PARTY_NOTICES.md, and has a .sha256 sidecar. The Homebrew tap
+# and the AUR package read this layout.
 #
 # Every archive field that a timestamp, a user name, or a file order could
 # change is set explicitly, so two runs over the same commit produce the same

@@ -3,7 +3,6 @@
 
 <p align="center">
   <a href="https://github.com/viktordanov/uah/actions/workflows/ci.yml"><img src="https://github.com/viktordanov/uah/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/viktordanov/uah/actions/workflows/memoria.yml"><img src="https://github.com/viktordanov/uah/actions/workflows/memoria.yml/badge.svg" alt="Docs checked by Memoria"></a>
   <a href="https://github.com/viktordanov/uah/releases/latest"><img src="https://img.shields.io/github/v/release/viktordanov/uah" alt="Release"></a>
   <a href="https://aur.archlinux.org/packages/uah-bin"><img src="https://img.shields.io/aur/version/uah-bin" alt="AUR"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/viktordanov/uah" alt="License"></a>
@@ -51,9 +50,6 @@ Contents:
 - **[Headless](docs/guide.md#6-headless-uah-exec):** `uah exec` supports JSONL progress, `--goal` for a single final answer across continuations, `--subagents on|off`, `-o` for the answer file, `--ephemeral`, and a tool policy (`--tools`, `--deny-tools`); [`uah review`](docs/guide.md#37-diff-and-review) runs `/review`'s read-only reviewer, with your instructions for any target, and saves the findings under **Reviews** in `uah resume`. Scripts can continue with `uah exec -s`. Use `--strict` to flag incomplete or unverified answers in CI.
 - **[Program status](docs/guide.md#57-status-for-the-terminal):** the TUI reports idle, working, blocked on an approval, a question, or a login, done, or failed, and each subagent's, as OSC 7501, for a terminal or a tool hosting it to show in a tab or a session list.
 - **[Usage](docs/guide.md#23-plan-usage):** the ChatGPT plan's rate limits in the footer and `uah usage`, how much of each session's input the prompt cache served, and [`uah stats`](docs/guide.md#58-token-statistics): every session's tokens by day, week, month, model, workspace, or source.
-
-> [!NOTE]
-> The docs are kept in sync with the code by [Memoria](https://github.com/viktordanov/rs-memoria): CI fails when code changes and its README hasn't been reviewed.
 <!-- /memoria:section -->
 
 ---
@@ -282,7 +278,6 @@ go run ./cmd/uah --version   # build and run
 go test -race ./...          # unit and end-to-end tests
 go test -race -short ./...   # the same without the slow ones (backoff waits, built runners, the bench dry run)
 scripts/lint                 # lint for Linux and macOS with CI's golangci-lint version
-scripts/memoria-pin check    # check docs with the CI version of Memoria (Python 3)
 ```
 <!-- /memoria:export -->
 
@@ -292,7 +287,7 @@ Pushing a `v1.2.3` tag builds the release archives for macOS and Linux (arm64 an
 
 After the archives are published, follow [Release uah on Homebrew and AUR](docs/releasing-packages.md) to update both packages.
 
-CI runs the race tests with `-short` and the Markdown renderer's benchmarks once (so they keep running; its tests hold the bounds) in one job, the tests that `-short` skips in a second job beside it, with the tests that skip under the race detector (the performance ceilings, the Markdown renderer's every-prefix tests) run without it, and the linter, on pull requests and on pushes to `main`; `go test` compiles every package, so there is no build step. The test job installs bubblewrap and fish, so the Linux sandbox's tests and the fish snapshot's run there; Ubuntu's fish 3.7 is older than the snapshot needs, so there they check that fish reads its configuration. The dedicated agentbench workflow validates all tasks, including slow fixtures, when `tools/agentbench` changes and nightly. It reuses compiled Go packages and reruns the checks. The linter fails on a function above 20 cyclomatic complexity, a backstop for the rule of about 15. Design records, the task guides, the architecture rules, and the documentation procedure are in [docs](docs/README.md):
+CI runs the race tests with `-short` and the Markdown renderer's benchmarks once (so they keep running; its tests hold the bounds) in one job, the tests that `-short` skips in a second job beside it, with the tests that skip under the race detector (the performance ceilings, the Markdown renderer's every-prefix tests) run without it, and the linter, on pull requests and on pushes to `main`; `go test` compiles every package, so there is no build step. The test job installs bubblewrap and fish, so the Linux sandbox's tests and the fish snapshot's run there; Ubuntu's fish 3.7 is older than the snapshot needs, so there they check that fish reads its configuration. The dedicated agentbench workflow validates all tasks, including slow fixtures, when `tools/agentbench` changes and nightly. It reuses compiled Go packages and reruns the checks. The linter fails on a function above 20 cyclomatic complexity, a backstop for the rule of about 15. Design records, the task guides, the architecture rules, and the writing rules are in [docs](docs/README.md):
 
 <!-- memoria:import src="docs/README.md#summary" -->
 The task guides cover using and configuring uah. The project model connects design decisions to package contracts, tests and measured results. The ledger on main records open work.

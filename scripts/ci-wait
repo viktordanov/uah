@@ -3,7 +3,7 @@
 
 usage: scripts/ci-wait [REVISION] [WORKFLOW ...]
 
-REVISION defaults to HEAD, the workflows to CI and Memoria documentation.
+REVISION defaults to HEAD, the workflow to CI.
 Run it in the background and go on working. It reads the runs that pushes
 started, on every branch or tag that has the commit. It exits 0 when every
 workflow passed, all of them on one branch or tag, 1 at the first that did
@@ -24,7 +24,7 @@ def output(*command):
 if any(argument in ("-h", "--help") for argument in sys.argv[1:]):
     sys.exit(__doc__.strip())
 revision = sys.argv[1] if len(sys.argv) > 1 else "HEAD"
-workflows = sys.argv[2:] or ["CI", "Memoria documentation"]
+workflows = sys.argv[2:] or ["CI"]
 try:
     commit = output("git", "rev-parse", "--verify", "--quiet", revision + "^{commit}").strip()
 except subprocess.CalledProcessError:

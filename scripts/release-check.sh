@@ -52,7 +52,7 @@ last="**Full Changelog** [$range](https://github.com/viktordanov/uah/compare/$ra
 
 tasks=$(git diff --name-only refs/remotes/origin/main "$head" -- tools/agentbench/ .github/workflows/agentbench.yml)
 echo "$range at $head" >&2
-echo "Watch CI and Memoria documentation on main." >&2
+echo "Watch CI on main." >&2
 if [[ -n $tasks ]]; then
   echo "Also watch agentbench tasks." >&2
 fi

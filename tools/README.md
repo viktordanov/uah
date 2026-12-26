@@ -26,6 +26,5 @@ Use the [performance evidence](../docs/design/performance.md) to choose a compar
 | Update available models and effort levels | [Refresh the bundled catalog](../internal/models/README.md#refresh-the-bundled-catalog). Preview the merge with an approved export before writing files. |
 | Change a provider or the Responses API | [Core maintenance](https://github.com/viktordanov/uah-core/blob/main/CONTRIBUTING.md) covers provider defaults and [binding updates](https://github.com/viktordanov/uah-core/blob/main/third_party/openai-openapi/README.md). Check the runner and the [embedded host](../internal/engine/embedded/clients_test.go). |
 | Rehearse a release | [Package preview](packagepreview/README.md) verifies four local archives and drafts notes, a Homebrew formula diff and a `PKGBUILD` offline. |
-| Check documentation | [Memoria](../docs/documentation/memoria.md) · `scripts/memoria-pin check` uses the CI version. |
 
 When adding a benchmark, document its input, whether it calls a model, how to run it and what to compare. Link the guide here.

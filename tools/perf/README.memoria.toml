@@ -1,2 +1,0 @@
-# These test files implement commands described in this guide.
-include = ["perf/instances_internal_test.go", "perf/runtime_internal_test.go"]

@@ -32,7 +32,7 @@ func TestPackagePreview_ShippedPaths(t *testing.T) {
 	commit("fix(fake): bound requests", "testing/fakellm/server.go")
 	commit("fix(harness): replay fixtures", "bench/run.go")
 	commit("fix(tui): exercise resize", "internal/tui/model_test.go", "internal/tui/testdata/notes.json")
-	commit("fix(packagepreview): tighten checks", "tools/packagepreview/main.go", "docs/releasing-packages.md", "memoria.lock")
+	commit("fix(packagepreview): tighten checks", "tools/packagepreview/main.go", "docs/releasing-packages.md")
 	commit("fix(models): stabilize catalog fixtures", "internal/models/modelstest/modelstest.go")
 	commit("fix(models): repair the export helper", "internal/models/cmd/modelexport/main.go")
 	commit("feat(models): add developer checks", "internal/models/cmd/modelgen/main.go")
