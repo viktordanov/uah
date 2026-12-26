@@ -128,13 +128,12 @@ func TestShells_WaitTakesBackANotificationGoingOut(t *testing.T) {
 	}
 }
 
-// untilTold is a command that runs until the test calls end, however slowly
-// the test gets there.
+// untilTold is a command that runs in dir until the test calls end, however
+// slowly the test gets there.
 func untilTold(t *testing.T, dir string) (command string, end func()) {
 	t.Helper()
-	path := filepath.Join(dir, "end")
 
-	return `while [ ! -e "` + path + `" ]; do sleep 0.02; done`, func() { require.NoError(t, os.WriteFile(path, nil, 0o600)) }
+	return "while [ ! -e end ]; do sleep 0.02; done", func() { require.NoError(t, os.WriteFile(filepath.Join(dir, "end"), nil, 0o600)) }
 }
 
 // TestShells_AnEndAfterAWaitIsTold: a shell still running when its wait
@@ -151,10 +150,15 @@ func TestShells_AnEndAfterAWaitIsTold(t *testing.T) {
 	sh, err := s.start(s.attach("s1", nil, nil), "", "/bin/sh", command, dir, filepath.Join(dir, "logs"))
 	require.NoError(t, err)
 
-	wait, err := s.waitFor(context.Background(), 50*time.Millisecond, "s1", []string{sh.id})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	wait, err := s.waitFor(ctx, 50*time.Millisecond, "s1", []string{sh.id})
+	took := time.Since(start)
 	require.NoError(t, err)
 	end()
 	assert.True(t, wait.TimedOut)
+	assert.Less(t, took, time.Second, "the wait ends at its own timeout")
 	assert.Equal(t, "running", wait.Shells[0].State)
 	require.Empty(t, wait.held)
 	select {

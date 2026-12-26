@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -424,25 +423,6 @@ func gone(t *testing.T, pid int) bool {
 	return assert.Eventually(t, func() bool { return syscall.Kill(pid, 0) != nil }, 5*time.Second, 20*time.Millisecond)
 }
 
-// endedContext ends with err once done is closed: a deadline that passes
-// when the test says, however long the command took to start.
-type endedContext struct {
-	context.Context
-	done chan struct{}
-	err  error
-}
-
-func (c *endedContext) Done() <-chan struct{} { return c.done }
-
-func (c *endedContext) Err() error {
-	select {
-	case <-c.done:
-		return c.err
-	default:
-		return nil
-	}
-}
-
 // TestRunAdvisorCommand_Group: a timeout or cancel returns at once and
 // kills the command's group, a grandchild that holds stdout included; a
 // command that exits while a process it left holds stdout returns within
@@ -451,37 +431,55 @@ func TestRunAdvisorCommand_Group(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	for name, want := range map[string]error{"timeout": context.DeadlineExceeded, "cancel": context.Canceled} {
-		t.Run(name, func(t *testing.T) {
-			pidFile := filepath.Join(dir, name+".pid")
-			ctx := &endedContext{Context: t.Context(), done: make(chan struct{}), err: want}
-			end := sync.OnceFunc(func() { close(ctx.done) })
-			defer end()
-			ended := make(chan error, 1)
-			go func() {
-				_, err := runSh(t, ctx, `sleep 30 & echo $! > `+pidFile+`; sleep 30`, dir, nil)
-				ended <- err
-			}()
-			grandchild := writtenPID(t, pidFile)
+	const script = `sleep 30 & echo $! > pid; sleep 30`
+	t.Run("timeout", func(t *testing.T) {
+		// A busy machine may need longer than the first limit to start it.
+		for limit := 300 * time.Millisecond; ; limit *= 4 {
+			dir := t.TempDir()
+			ctx, stop := context.WithTimeout(t.Context(), limit)
 			start := time.Now()
-			end()
-			err := <-ended
-			assert.Less(t, time.Since(start), advisorWaitDelay+time.Second)
-			require.ErrorIs(t, err, want)
-			assert.True(t, gone(t, grandchild), "the grandchild is gone")
-		})
-	}
+			_, err := runSh(t, ctx, script, dir, nil)
+			took := time.Since(start)
+			stop()
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.GreaterOrEqual(t, took, limit)
+			assert.Less(t, took, limit+advisorWaitDelay+time.Second)
+			if data, _ := os.ReadFile(filepath.Join(dir, "pid")); len(data) > 0 {
+				assert.True(t, gone(t, writtenPID(t, filepath.Join(dir, "pid"))), "the grandchild is gone")
+
+				return
+			}
+			require.Less(t, limit, 10*time.Second, "the command never started")
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := make(chan error, 1)
+		go func() {
+			_, err := runSh(t, ctx, script, dir, nil)
+			ended <- err
+		}()
+		grandchild := writtenPID(t, filepath.Join(dir, "pid"))
+		start := time.Now()
+		cancel()
+		err := <-ended
+		assert.Less(t, time.Since(start), advisorWaitDelay+time.Second)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.True(t, gone(t, grandchild), "the grandchild is gone")
+	})
 
 	pidFile := filepath.Join(dir, "left.pid")
 	start := time.Now()
-	advice, err := runSh(t, t.Context(), `echo advice; sleep 30 & echo $! > `+pidFile, dir, nil)
+	advice, err := runSh(t, t.Context(), `echo advice; sleep 30 & echo $! > left.pid`, dir, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "advice", advice, "what it wrote before it exited")
 	assert.Less(t, time.Since(start), advisorWaitDelay+2*time.Second, "a process it left does not hold the call")
 	stopLeft(t, pidFile)
 
 	start = time.Now()
-	_, err = runSh(t, t.Context(), `echo fail >&2; sleep 30 & echo $! > `+pidFile+`; exit 3`, dir, nil)
+	_, err = runSh(t, t.Context(), `echo fail >&2; sleep 30 & echo $! > left.pid; exit 3`, dir, nil)
 	require.ErrorContains(t, err, "exit status 3")
 	assert.Less(t, time.Since(start), advisorWaitDelay+2*time.Second, "nor a failed one's")
 	stopLeft(t, pidFile)
