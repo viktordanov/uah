@@ -12,7 +12,8 @@ import (
 // SetValue sets key, dotted for a table ("tui.mouse"), in the configuration
 // file at path, keeping its comments and formatting; a nil value removes
 // the key. The edited file must still load: an unknown key or a wrong type
-// leaves the file as it was. `uah mcp add` edits with the same editor.
+// leaves the file as it was. The caller holds tomledit.Lock on path. `uah
+// mcp add` edits with the same editor.
 func SetValue(path, key string, value any) error {
 	data, mode, err := tomledit.Read(path)
 	if err != nil {

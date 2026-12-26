@@ -24,20 +24,37 @@ import (
 // file means to any uah, an older one too, what it meant before. It opens
 // the file once, through a symlink to its target, refuses anything but a
 // regular file (opened without blocking, so a FIFO cannot hold it), and
-// holds a lock on it from the read to the append, so updates that overlap
-// add a block once. It appends and rewrites nothing: a save another
-// program makes meanwhile stays, the file keeps its permissions, and a
-// reader that comes in between reads comments up to a line's end. A
-// missing file is created with 0600. ref is where the blocks link the
-// reference: this uah's release tag or commit. With dry, it writes nothing.
+// holds the lock of every uah edit (lockUserFile) from the read to the
+// append, so updates that overlap add a block once and no other edit drops
+// it. It appends and rewrites nothing: a save another program makes
+// meanwhile stays, the file keeps its permissions, and a reader that comes
+// in between reads comments up to a line's end. A missing file is created
+// with 0600. ref is where the blocks link the reference: this uah's release
+// tag or commit. With dry, it writes nothing.
 func AddNewSettings(path, ref string, dry bool) ([]NewSetting, error) {
 	if err := CheckUserFilePath(path); err != nil {
 		return nil, err
 	}
+	added, _, err := readMissing(path, ref) // a file that needs nothing is only read
+	if err != nil || len(added) == 0 || dry {
+		return added, err
+	}
+	unlock, err := lockUserFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	return appendMissing(path, ref)
+}
+
+// appendMissing is AddNewSettings under the lock: it reads the file again,
+// as another uah may have edited it while this one waited.
+func appendMissing(path, ref string) ([]NewSetting, error) {
 	var f *os.File
 	for try := 0; ; try++ {
-		added, first, err := readMissing(path, ref) // a file that needs nothing is only read
-		if err != nil || len(added) == 0 || dry {
+		added, first, err := readMissing(path, ref)
+		if err != nil || len(added) == 0 {
 			return added, err
 		}
 		f, err = openToAppend(path, first)
@@ -47,14 +64,14 @@ func AddNewSettings(path, ref string, dry bool) ([]NewSetting, error) {
 		if first != nil || !errors.Is(err, fs.ErrExist) || try == 2 {
 			return nil, err
 		}
-		// another run made the file meanwhile: read it again
+		// another program made the file meanwhile: read it again
 	}
 	defer f.Close()
 	data, err := readUserFile(f, path)
 	if err != nil {
 		return nil, err
 	}
-	added, out, err := missing(path, ref, data) // again, under the lock: another run may have added them
+	added, out, err := missing(path, ref, data) // again: an older uah locks only the file itself
 	if err != nil || len(added) == 0 {
 		return added, err
 	}
@@ -74,6 +91,42 @@ func AddNewSettings(path, ref string, dry bool) ([]NewSetting, error) {
 	}
 
 	return added, nil
+}
+
+// lockUserFile takes tomledit.Lock on the user file, whose folder it makes,
+// and, for a symlink to another folder, on the file it leads to: the append
+// goes into that file, which another uah may be editing by its own name.
+func lockUserFile(path string) (unlock func(), err error) {
+	if err := makeParent(path); err != nil {
+		return nil, err
+	}
+	end, err := linkTarget(path)
+	if err != nil {
+		return nil, err
+	}
+	unlockPath, err := tomledit.Lock(path)
+	if err != nil {
+		return nil, err // Lock names the file
+	}
+	if sameFolder(path, end) {
+		return unlockPath, nil // locking it again would wait for itself
+	}
+	unlockEnd, err := tomledit.Lock(end)
+	if err != nil {
+		unlockPath()
+
+		return nil, err // Lock names the file
+	}
+
+	return func() { unlockEnd(); unlockPath() }, nil
+}
+
+// sameFolder reports whether the files a and b are in one existing folder.
+func sameFolder(a, b string) bool {
+	inA, errA := os.Stat(cmp.Or(parentOf(a), "."))
+	inB, errB := os.Stat(cmp.Or(parentOf(b), "."))
+
+	return errA == nil && errB == nil && os.SameFile(inA, inB)
 }
 
 // CheckUserFilePath refuses a path `uah config update` would not write
@@ -192,9 +245,6 @@ func missing(path, ref string, data []byte) ([]NewSetting, []byte, error) {
 func openToAppend(path string, first os.FileInfo) (*os.File, error) {
 	flags, open := os.O_RDWR|os.O_APPEND, path
 	if first == nil {
-		if err := makeParent(path); err != nil {
-			return nil, err
-		}
 		end, err := linkTarget(path) // O_EXCL refuses a link, even one to nothing: make the file it names
 		if err != nil {
 			return nil, err

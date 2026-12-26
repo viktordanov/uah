@@ -53,7 +53,7 @@ func Read(path string) ([]byte, fs.FileMode, error) {
 }
 
 // Write replaces the file atomically with the given permissions, creating
-// its directory.
+// its directory. An edit holds Lock from before Read until after it.
 func Write(path string, data []byte, mode fs.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
