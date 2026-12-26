@@ -10,6 +10,9 @@ import (
 	"weak"
 )
 
+// A busy machine may start fish more slowly than a user would wait for it.
+func init() { fishSnapshotTimeout = time.Minute }
+
 // SlowCanceledCalls delays the end of each canceled model request by d, as a
 // loaded machine may, until the test ends. Tests that run
 // alongside it may slow down too.

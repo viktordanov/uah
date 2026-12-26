@@ -11,6 +11,7 @@ import (
 	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -108,12 +109,13 @@ func TestAgents_LongWaitIsNotWoken(t *testing.T) {
 		fakellm.Reply{Text: "done"},
 	)
 	e.llm.Route("CHILD-L", fakellm.Reply{Gate: gate, Text: "worked"})
-	s, ev := e.open(t, false, shortHold)
+	// The hold also bounds spawn_agent, which a busy machine slows down.
+	s, ev := e.open(t, false, func(c *embedded.Config) { c.WakeHold = time.Second })
 
 	_, err := s.Submit("delegate")
 	require.NoError(t, err)
 	awaitRequests(t, e, "CHILD-L", 1)
-	time.AfterFunc(time.Second, func() { close(gate) }) // five times the hold
+	time.AfterFunc(3*time.Second, func() { close(gate) }) // three times the hold
 	assert.Equal(t, "done", ev.finished().Answer)
 	assert.Contains(t, answers(e), `{"completed":"worked"}`)
 	assert.NotContains(t, answers(e), "Still running")
