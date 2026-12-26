@@ -3,11 +3,11 @@ package embedded
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -72,6 +72,8 @@ func commandTranscript() (advisorTranscript, []searchRecord) {
 // by their anchors, a note for the compaction, a marker for the image, no
 // reasoning or configuration update, then the prompt and the ask.
 func TestRenderText(t *testing.T) {
+	t.Parallel()
+
 	tr, searches := commandTranscript()
 
 	got, err := renderText(tr, advisorEntries(tr, searches), engine.DefaultAdvisorMaxInputTokens, "t1")
@@ -159,6 +161,8 @@ searched: fallback
 // items as Responses API input items, the custom call's output as one, the
 // image as an input_image, the searches as recorded.
 func TestRenderJSON(t *testing.T) {
+	t.Parallel()
+
 	tr, searches := commandTranscript()
 
 	got, err := renderJSON(tr, advisorEntries(tr, searches), engine.DefaultAdvisorMaxInputTokens)
@@ -201,6 +205,8 @@ func TestRenderJSON(t *testing.T) {
 // side by side; the advisor's call and what follows it stay; the text
 // notes how many went, after the first user message.
 func TestTrimEntries(t *testing.T) {
+	t.Parallel()
+
 	big := strings.Repeat("x", 4000) // about 1,000 tokens
 	items := []llm.Item{
 		advisorMessage(llm.RoleDeveloper, "context"),
@@ -285,6 +291,8 @@ func TestTrimEntries(t *testing.T) {
 // note: not a user message that starts with a marker, nor a placeholder of
 // another compaction than the one the request carried.
 func TestAdvisorEntries_Placeholder(t *testing.T) {
+	t.Parallel()
+
 	rec := compaction.Record{Hash: "abcdef0123456789abcdef"}
 	other := compaction.Record{Hash: "0000000000000000ffff"}
 	pasted := "[" + compaction.RemoteMarker(rec) + "] what does this marker mean?"
@@ -307,6 +315,8 @@ func TestAdvisorEntries_Placeholder(t *testing.T) {
 // TestTrimEntries_Images: an image in the JSON transcript counts as about
 // 1,844 tokens, not by its data URL's length.
 func TestTrimEntries_Images(t *testing.T) {
+	t.Parallel()
+
 	image := llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "v", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultImage, Value: "data:image/png;base64," + strings.Repeat("A", 400_000)}}}}
 	tr := advisorTranscript{call: "adv", items: []llm.Item{
 		advisorMessage(llm.RoleUser, "look"), advisorCall("v", "ViewImage"), image, advisorCall("adv", toolAdvisor), advisorResult("adv", advisorOwnResult),
@@ -327,6 +337,8 @@ func runSh(t *testing.T, ctx context.Context, script, dir string, stdin []byte) 
 // the advice; a failure or no output is a commandError with the end of
 // its stderr; one that does not read a large stdin still advises.
 func TestRunAdvisorCommand(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	saved := filepath.Join(dir, "stdin.txt")
 
@@ -375,6 +387,8 @@ func TestRunAdvisorCommand(t *testing.T) {
 // TestAdvisorCommand_NotStarted: a command that did not start names no
 // command, so the advisor log leaves it out.
 func TestAdvisorCommand_NotStarted(t *testing.T) {
+	t.Parallel()
+
 	tr, _ := commandTranscript()
 	for _, program := range []string{"", filepath.Join(t.TempDir(), "missing")} {
 		c := advisorCommand{argv: []string{"advise"}, program: program, maxTokens: 150000, dir: t.TempDir()}
@@ -384,20 +398,49 @@ func TestAdvisorCommand_NotStarted(t *testing.T) {
 	}
 }
 
-// gone reports whether the process with the pid in path has ended, once
-// its new parent has reaped it.
-func gone(t *testing.T, path string) bool {
+// writtenPID waits until a command has written a process's pid to path. The
+// shell creates the file before it writes the pid, so a file that exists is
+// not enough.
+func writtenPID(t *testing.T, path string) int {
 	t.Helper()
-	var data []byte
+	var line string
 	require.Eventually(t, func() bool {
-		var err error
-		data, err = os.ReadFile(path)
-		return err == nil && len(strings.TrimSpace(string(data))) > 0
-	}, 5*time.Second, 10*time.Millisecond, "no pid in %s", path)
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		data, err := os.ReadFile(path)
+		line = string(data)
+
+		return err == nil && strings.HasSuffix(line, "\n")
+	}, 10*time.Second, 10*time.Millisecond, "no pid in %s", path)
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
 	require.NoError(t, err)
 
+	return pid
+}
+
+// gone reports whether the process pid has ended, once its new parent has
+// reaped it.
+func gone(t *testing.T, pid int) bool {
+	t.Helper()
+
 	return assert.Eventually(t, func() bool { return syscall.Kill(pid, 0) != nil }, 5*time.Second, 20*time.Millisecond)
+}
+
+// endedContext ends with err once done is closed: a deadline that passes
+// when the test says, however long the command took to start.
+type endedContext struct {
+	context.Context
+	done chan struct{}
+	err  error
+}
+
+func (c *endedContext) Done() <-chan struct{} { return c.done }
+
+func (c *endedContext) Err() error {
+	select {
+	case <-c.done:
+		return c.err
+	default:
+		return nil
+	}
 }
 
 // TestRunAdvisorCommand_Group: a timeout or cancel returns at once and
@@ -405,28 +448,27 @@ func gone(t *testing.T, path string) bool {
 // command that exits while a process it left holds stdout returns within
 // advisorWaitDelay, with its advice when it exited 0.
 func TestRunAdvisorCommand_Group(t *testing.T) {
-	dir := t.TempDir()
-	for name, cancel := range map[string]func(context.Context) (context.Context, context.CancelFunc){
-		"timeout": func(ctx context.Context) (context.Context, context.CancelFunc) {
-			return context.WithTimeout(ctx, 300*time.Millisecond)
-		},
-		"cancel": func(ctx context.Context) (context.Context, context.CancelFunc) {
-			ctx, stop := context.WithCancel(ctx)
-			time.AfterFunc(300*time.Millisecond, stop)
+	t.Parallel()
 
-			return ctx, stop
-		},
-	} {
+	dir := t.TempDir()
+	for name, want := range map[string]error{"timeout": context.DeadlineExceeded, "cancel": context.Canceled} {
 		t.Run(name, func(t *testing.T) {
 			pidFile := filepath.Join(dir, name+".pid")
-			ctx, stop := cancel(t.Context())
-			defer stop()
+			ctx := &endedContext{Context: t.Context(), done: make(chan struct{}), err: want}
+			end := sync.OnceFunc(func() { close(ctx.done) })
+			defer end()
+			ended := make(chan error, 1)
+			go func() {
+				_, err := runSh(t, ctx, `sleep 30 & echo $! > `+pidFile+`; sleep 30`, dir, nil)
+				ended <- err
+			}()
+			grandchild := writtenPID(t, pidFile)
 			start := time.Now()
-			_, err := runSh(t, ctx, `sleep 30 & echo $! > `+pidFile+`; sleep 30`, dir, nil)
-			assert.Less(t, time.Since(start), 300*time.Millisecond+advisorWaitDelay+time.Second)
-			require.Error(t, err)
-			assert.True(t, errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled), err)
-			assert.True(t, gone(t, pidFile), "the grandchild is gone")
+			end()
+			err := <-ended
+			assert.Less(t, time.Since(start), advisorWaitDelay+time.Second)
+			require.ErrorIs(t, err, want)
+			assert.True(t, gone(t, grandchild), "the grandchild is gone")
 		})
 	}
 
@@ -448,17 +490,15 @@ func TestRunAdvisorCommand_Group(t *testing.T) {
 // stopLeft kills the process whose pid is in path, which a command left.
 func stopLeft(t *testing.T, path string) {
 	t.Helper()
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	require.NoError(t, err)
-	_ = syscall.Kill(pid, syscall.SIGKILL)
+	_ = syscall.Kill(writtenPID(t, path), syscall.SIGKILL)
 	require.NoError(t, os.Remove(path))
 }
 
 // TestAdvisorCommand_Advise: the backend renders the transcript as its
 // input asks and names the command for the advisor log, with no usage.
 func TestAdvisorCommand_Advise(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	tr, searches := commandTranscript()
 	for input, want := range map[string]string{engine.AdvisorInputText: "--- user [", engine.AdvisorInputJSON: `{"v":1,`} {
@@ -488,6 +528,8 @@ func TestAdvisorCommand_Advise(t *testing.T) {
 // TestTailBuffer: the last max bytes, with "…" only when bytes before
 // them were dropped.
 func TestTailBuffer(t *testing.T) {
+	t.Parallel()
+
 	exact := &tailBuffer{max: 4}
 	_, _ = exact.Write([]byte("abcd"))
 	assert.Equal(t, "abcd", exact.String(), "nothing dropped")
@@ -506,6 +548,8 @@ func TestTailBuffer(t *testing.T) {
 // flight and waits for its command, whose group is gone and whose log
 // line is written when close returns; no call starts after it.
 func TestAdvisorJobs_CloseStopsTheCommand(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
 	e := New(Config{StateDir: t.TempDir(), Provider: "openai", Advisor: Advisor{Command: []string{"/bin/sh", "-c", "sleep 60 & echo $! > child.pid; sleep 60"}}})
@@ -518,7 +562,7 @@ func TestAdvisorJobs_CloseStopsTheCommand(t *testing.T) {
 	jobs.cancels["op"] = cancel
 	done := make(chan string, 1)
 	go func() { text, _ := jobs.advise(ctx, "adv"); done <- text }()
-	require.Eventually(t, func() bool { _, err := os.Stat(pidFile); return err == nil }, 10*time.Second, 20*time.Millisecond)
+	child := writtenPID(t, pidFile)
 
 	require.NoError(t, jobs.close())
 
@@ -530,7 +574,7 @@ func TestAdvisorJobs_CloseStopsTheCommand(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the call did not return")
 	}
-	assert.True(t, gone(t, pidFile))
+	assert.True(t, gone(t, child))
 	text, why := jobs.advise(t.Context(), "adv")
 	assert.Equal(t, unavailable("the run ended"), text)
 	assert.Equal(t, "the run ended", why)

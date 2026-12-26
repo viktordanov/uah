@@ -136,6 +136,8 @@ func escalate(outside string) []fakellm.Reply {
 }
 
 func TestEmbedded_EscalationApproved(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true}, escalate)
 	target := filepath.Join(e.outside, "x.txt")
 	e.run(t)
@@ -152,6 +154,8 @@ func TestEmbedded_EscalationApproved(t *testing.T) {
 }
 
 func TestEmbedded_EscalationDeclined(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true}, escalate)
 	e.run(t)
 
@@ -186,6 +190,8 @@ func TestEmbedded_DontAskAgain(t *testing.T) {
 }
 
 func TestEmbedded_ForbiddenRule(t *testing.T) {
+	t.Parallel()
+
 	o := approvalOpts{interactive: true, rules: `prefix_rule(pattern=["touch"], decision="forbidden", justification="use the editor")`}
 	e := newApprovalEnv(t, o, func(outside string) []fakellm.Reply {
 		return []fakellm.Reply{{Commands: []string{"touch inside.txt"}, Escalated: []string{"touch " + filepath.Join(outside, "x.txt")}}, {Text: "done"}}
@@ -199,6 +205,8 @@ func TestEmbedded_ForbiddenRule(t *testing.T) {
 }
 
 func TestEmbedded_AllowRuleRunsUnsandboxed(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{rules: `prefix_rule(pattern=["touch"])`}, func(outside string) []fakellm.Reply {
 		return []fakellm.Reply{{Commands: []string{"touch " + filepath.Join(outside, "x.txt")}}, {Text: "done"}}
 	})
@@ -209,6 +217,8 @@ func TestEmbedded_AllowRuleRunsUnsandboxed(t *testing.T) {
 }
 
 func TestEmbedded_NoOneToAsk(t *testing.T) {
+	t.Parallel()
+
 	for name, o := range map[string]approvalOpts{
 		"headless denies":              {},
 		"approval policy never denies": {policy: approval.Never, interactive: true},
@@ -226,6 +236,8 @@ func TestEmbedded_NoOneToAsk(t *testing.T) {
 }
 
 func TestEmbedded_InterruptDeclinesApproval(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true}, escalate)
 	e.run(t)
 	e.ev.until("ApprovalRequested", isA[session.ApprovalRequested])
@@ -306,6 +318,8 @@ func TestEmbedded_PreToolUseDecision(t *testing.T) {
 // escalation, deny refuses it with the reviewer's reason; the user is not
 // asked either way.
 func TestEmbedded_AutoReview(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		verdict string
 		ran     bool
@@ -344,6 +358,8 @@ func TestEmbedded_AutoReview(t *testing.T) {
 // resource tools as it gives any other call: the call with its arguments,
 // then its short result.
 func TestEmbedded_AutoReviewSeesResourceTools(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true, autoReview: true, mcp: true}, func(outside string) []fakellm.Reply {
 		return []fakellm.Reply{
 			{Calls: []fakellm.Call{call(mcp.ReadResourceTool, `{"server":"test","uri":"test://greeting"}`)}},
@@ -368,6 +384,8 @@ func TestEmbedded_AutoReviewSeesResourceTools(t *testing.T) {
 // and a session's second review continues the first's conversation with
 // only what happened since.
 func TestEmbedded_AutoReviewCommandsAreReadOnly(t *testing.T) {
+	t.Parallel()
+
 	allow := fakellm.Reply{Text: `{"outcome":"allow"}`}
 	e := newApprovalEnv(t, approvalOpts{interactive: true, autoReview: true}, func(outside string) []fakellm.Reply {
 		probe := `touch probe.txt; echo tmp > "$TMPDIR/scratch" && cat "$TMPDIR/scratch"; test -f "$UAH_GO_CACHE/.uah-cache-id" && echo "$UAH_GO_CACHE"; pwd`
@@ -405,6 +423,8 @@ func TestEmbedded_AutoReviewCommandsAreReadOnly(t *testing.T) {
 // TestEmbedded_AutoReviewStartsAndEnds: a review reports its start, and
 // its end even when the reviewer's model call fails (it then denies).
 func TestEmbedded_AutoReviewStartsAndEnds(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true, autoReview: true}, func(outside string) []fakellm.Reply {
 		return []fakellm.Reply{
 			{Escalated: []string{"touch " + filepath.Join(outside, "x.txt")}},

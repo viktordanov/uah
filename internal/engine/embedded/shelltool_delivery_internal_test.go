@@ -44,6 +44,8 @@ func finishedShell(ss *sessionShells, dir, id string) *shell {
 }
 
 func TestShellHandleWaitNeedsReceipt(t *testing.T) {
+	t.Parallel()
+
 	var s shells
 	dir := t.TempDir()
 	held := map[string]string{}

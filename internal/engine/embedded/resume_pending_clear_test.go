@@ -20,6 +20,8 @@ import (
 // The interrupted task is in the tail of a durable summary. The
 // empty separator for an idle clear must work on both replay paths.
 func TestCheckpointIdleClearWithoutPreparation(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	defer close(gate)
 	e := newEnv(t, fakellm.Reply{Text: "before"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "canceled", Gate: gate})
@@ -49,6 +51,8 @@ func TestCheckpointIdleClearWithoutPreparation(t *testing.T) {
 // No baseline was written for this clear. A summary after it becomes
 // the checkpoint, then the sidecar reverts to the pending request.
 func TestCheckpointLostClearAcknowledgement(t *testing.T) {
+	t.Parallel()
+
 	ok := fakellm.Reply{Text: "done"}
 	e := newEnv(t, ok, ok, fakellm.Reply{Text: "SUMMARY"}, ok)
 	cfg := preparedConfig(e)
@@ -96,6 +100,8 @@ func TestCheckpointLostClearAcknowledgement(t *testing.T) {
 // Both replay paths must stop before sending an unsaved clear and
 // apply its marker once the compaction log is writable again.
 func TestCheckpointFailedClear(t *testing.T) {
+	t.Parallel()
+
 	ok := fakellm.Reply{Text: "done"}
 	e := newEnv(t, ok, fakellm.Reply{Text: "SUMMARY"}, ok)
 	ruleFile(t, e.Workspace, "docs/AGENTS.md", "obsolete docs rule")
@@ -143,6 +149,8 @@ func TestCheckpointFailedClear(t *testing.T) {
 // A clear can be interrupted after writing its marker in the tail of
 // an older checkpoint. A pathless retry must restore the task's rules.
 func TestCheckpointInterruptedActiveClear(t *testing.T) {
+	t.Parallel()
+
 	for _, state := range []string{"changed", "unreadable", "unchanged"} {
 		t.Run(state, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -212,6 +220,8 @@ func TestCheckpointInterruptedActiveClear(t *testing.T) {
 // A permission change inserts a developer note between the two tasks.
 // Clear during the blocked summary and compare the complete requests.
 func TestCheckpointUnansweredBeforeClear(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	defer close(gate)
 	e := newEnv(t, fakellm.Reply{Text: "before"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "canceled", Gate: gate})

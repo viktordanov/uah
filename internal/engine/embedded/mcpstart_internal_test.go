@@ -15,6 +15,8 @@ import (
 )
 
 func TestMCPExplicitServerName(t *testing.T) {
+	t.Parallel()
+
 	servers := []string{"team", "team/docs", "team:docs", "team+docs", "internal@", "dots.", "_team_", "team=docs", "team docs", "team[api]", "team–docs"}
 	for _, tc := range []struct{ prompt, want string }{
 		{"use team/docs", "team/docs"},
@@ -60,6 +62,8 @@ func TestMCPExplicitServerName(t *testing.T) {
 }
 
 func TestMCPConfiguredCandidateNames(t *testing.T) {
+	t.Parallel()
+
 	const server = "team"
 	raw := []string{"read-file", "read.file", "read_file"}
 	s := mcpSelection{filter: mcp.ServerConfig{EnabledTools: raw}}
@@ -88,6 +92,8 @@ func TestMCPConfiguredCandidateNames(t *testing.T) {
 }
 
 func TestMCPRequestBoundaries(t *testing.T) {
+	t.Parallel()
+
 	servers := []string{"docs", "resources", "other"}
 	for _, tc := range []struct {
 		name     string
@@ -114,6 +120,8 @@ func TestMCPRequestBoundaries(t *testing.T) {
 }
 
 func TestMCPWildcardShortenedPrefixes(t *testing.T) {
+	t.Parallel()
+
 	// At 56 bytes the server plus a one-byte tool still fits. Above
 	// that boundary every name loses its tail before the hash.
 	for _, length := range []int{55, 56, 57, 78} {

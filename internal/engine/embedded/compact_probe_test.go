@@ -27,6 +27,8 @@ import (
 //
 // UAH_PROBE_MODEL overrides the model (default gpt-6.1-sol).
 func TestProbeRemoteCompactionEndToEnd(t *testing.T) {
+	t.Parallel()
+
 	model := os.Getenv("UAH_PROBE_MODEL")
 	if model == "" {
 		model = "gpt-6.1-sol"

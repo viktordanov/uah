@@ -54,6 +54,8 @@ func (ev *events) send(t *testing.T, msg string) core.Result {
 }
 
 func TestCodexUltrafastRequest(t *testing.T) {
+	t.Parallel()
+
 	for _, ws := range []bool{false, true} {
 		t.Run(strconv.FormatBool(ws), func(t *testing.T) {
 			c, eng := socketLogin(t, ws, fakellm.Reply{Text: "done"})
@@ -91,6 +93,8 @@ func attemptLines(t *testing.T, c *codexLogin) []map[string]any {
 // it, and the server, which keeps the responses, sees the same requests.
 // Each attempt's line says so.
 func TestEmbedded_CodexContinuesOverTheWebSocket(t *testing.T) {
+	t.Parallel()
+
 	c, eng := socketLogin(t, true,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Text: "first"},
@@ -138,6 +142,8 @@ func stringOf(v any) string {
 // comes in the event that stands for a response's headers and goes in
 // each later request's client_metadata, within a run, as over HTTP.
 func TestEmbedded_CodexReplaysTheTurnStateOverTheWebSocket(t *testing.T) {
+	t.Parallel()
+
 	c, eng := socketLogin(t, true,
 		fakellm.Reply{Commands: []string{"echo one"}, TurnState: "ts-1"},
 		fakellm.Reply{Commands: []string{"echo two"}, TurnState: "ts-2"},
@@ -162,6 +168,8 @@ func TestEmbedded_CodexReplaysTheTurnStateOverTheWebSocket(t *testing.T) {
 // after it, whose history the provider's item replaced, sends its whole
 // input on the same connection.
 func TestEmbedded_CodexSendsWholeAfterACompaction(t *testing.T) {
+	t.Parallel()
+
 	c := newCodexLogin(t, accessToken(time.Now().Add(24*time.Hour), 1),
 		fakellm.Reply{Text: "answer one"}, fakellm.Reply{Compaction: "ENCRYPTED-1"}, fakellm.Reply{Text: "answer two"})
 	c.llm.WebSocket = true
@@ -187,6 +195,8 @@ func TestEmbedded_CodexSendsWholeAfterACompaction(t *testing.T) {
 // transport puts back into the next request is the response's own output
 // item, so the request continues the response.
 func TestEmbedded_CodexContinuesAfterAWebSearch(t *testing.T) {
+	t.Parallel()
+
 	c, eng := socketLogin(t, true, fakellm.Reply{Searches: []fakellm.Search{{Query: "uah"}}, Text: "found it"}, fakellm.Reply{Text: "done"})
 	_, ev := c.open(t, eng)
 	assert.Equal(t, core.StatusOK, ev.send(t, "search").Status)
@@ -202,6 +212,8 @@ func TestEmbedded_CodexContinuesAfterAWebSearch(t *testing.T) {
 // engine, running at once, each continue their own responses on their own
 // connection.
 func TestEmbedded_CodexSessionsKeepTheirOwnWebSocket(t *testing.T) {
+	t.Parallel()
+
 	c, eng := socketLogin(t, true)
 	_, a := c.open(t, eng)
 	_, b := c.open(t, eng)
@@ -230,6 +242,8 @@ func TestEmbedded_CodexSessionsKeepTheirOwnWebSocket(t *testing.T) {
 // TestEmbedded_CodexClosedSessionClosesItsWebSocket: a session that closed
 // leaves no connection: resumed, it starts on a new one.
 func TestEmbedded_CodexClosedSessionClosesItsWebSocket(t *testing.T) {
+	t.Parallel()
+
 	c, eng := socketLogin(t, true)
 	s, ev := c.open(t, eng)
 	assert.Equal(t, core.StatusOK, ev.send(t, "one").Status)
@@ -249,6 +263,8 @@ func TestEmbedded_CodexClosedSessionClosesItsWebSocket(t *testing.T) {
 // TestEmbedded_CodexFallsBackToHTTP: a backend that refuses the upgrade
 // gets every request of the session over HTTP, compressed.
 func TestEmbedded_CodexFallsBackToHTTP(t *testing.T) {
+	t.Parallel()
+
 	c, eng := socketLogin(t, false, fakellm.Reply{Commands: []string{"echo one"}}, fakellm.Reply{Text: "done"})
 	_, ev := c.open(t, eng)
 	assert.Equal(t, core.StatusOK, ev.send(t, "one").Status)
@@ -269,6 +285,8 @@ func TestEmbedded_CodexFallsBackToHTTP(t *testing.T) {
 // request does not continue that response, it sends the whole input on a
 // new connection.
 func TestEmbedded_CodexSendsWholeAfterAnInterruptedResponse(t *testing.T) {
+	t.Parallel()
+
 	hold := make(chan struct{})
 	defer close(hold)
 	c, eng := socketLogin(t, true, fakellm.Reply{Text: "first"}, fakellm.Reply{Deltas: []string{"part"}, Hold: hold}, fakellm.Reply{Text: "third"})

@@ -15,6 +15,8 @@ import (
 // A shell command can echo either form of the coordinator's progress.
 // Its typed exit code must still establish and then resolve the failure.
 func TestEmbedded_ToolFactsProgressInStdout(t *testing.T) {
+	t.Parallel()
+
 	for name, payload := range map[string]string{
 		"running":  contextbuilder.ToolCallRunningPayload,
 		"progress": "Still running after 1 second. The call continues in the background, and its result arrives in a later turn.",

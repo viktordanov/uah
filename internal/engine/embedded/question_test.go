@@ -46,6 +46,8 @@ func (e *env) openAsking(t *testing.T, interactive bool) (*session.Session, *eve
 // TestQuestions_Offered: the tool is offered with Codex's name,
 // description, and schema only when the engine's sessions have a user.
 func TestQuestions_Offered(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "done"})
 	s, ev := e.openAsking(t, true)
 	_, err := s.Submit("hi")
@@ -108,6 +110,8 @@ func TestQuestions_Offered(t *testing.T) {
 // long as it takes, and the answers go back as the call's result in
 // Codex's encoding; the transcript, live and loaded, gets the answers.
 func TestQuestions_AnswerReturnsToTheModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, askCall(migrationQuestions), fakellm.Reply{Text: "Going with expand and contract."})
 	s, ev := e.openAsking(t, true)
 	_, err := s.Submit("plan the migration")
@@ -159,6 +163,8 @@ func TestQuestions_AnswerReturnsToTheModel(t *testing.T) {
 // skipped; an interrupt ends the wait, the call fails with Codex's
 // message, and the next run carries it to the model.
 func TestQuestions_InterruptCancels(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, askCall(migrationQuestions), fakellm.Reply{Text: "ok"})
 	s, ev := e.openAsking(t, true)
 	_, err := s.Submit("plan the migration")
@@ -185,6 +191,8 @@ func TestQuestions_InterruptCancels(t *testing.T) {
 // TestQuestions_Refused: a session no user reads refuses the call, and so
 // do questions without options, as Codex does.
 func TestQuestions_Refused(t *testing.T) {
+	t.Parallel()
+
 	noOptions := `{"questions":[{"id":"a","header":"A","question":"Which?","options":[]}]}`
 	e := newEnv(t, askCall(migrationQuestions), askCall(noOptions), fakellm.Reply{Text: "done"})
 	s, ev := e.openAsking(t, false)
@@ -203,6 +211,8 @@ func TestQuestions_Refused(t *testing.T) {
 // TestQuestions_NeedOptions: questions without options are refused with
 // Codex's message before the user sees them.
 func TestQuestions_NeedOptions(t *testing.T) {
+	t.Parallel()
+
 	noOptions := `{"questions":[{"id":"a","header":"A","question":"Which?","options":[]}]}`
 	e := newEnv(t, askCall(noOptions), fakellm.Reply{Text: "done"})
 	s, ev := e.openAsking(t, true)
@@ -220,6 +230,8 @@ func TestQuestions_NeedOptions(t *testing.T) {
 // with the questions in the session file; a call without previews, as a
 // model trained on Codex's schema makes, works as before.
 func TestQuestions_Previews(t *testing.T) {
+	t.Parallel()
+
 	withPreview := `{"questions":[{"id":"h","header":"Handler","question":"Which handler?","options":[` +
 		`{"label":"Plain","description":"net/http.","preview":"func h(w http.ResponseWriter, r *http.Request) {}"},` +
 		`{"label":"Chi","description":"A router."}]}]}`
@@ -242,6 +254,8 @@ func TestQuestions_Previews(t *testing.T) {
 // tools, and its call is refused: only an asker from its parent lets a
 // child ask.
 func TestQuestions_AChildOpenedDirectly(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, askCall(""), fakellm.Reply{Text: "done"})
 	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, AskUser: true})
 	s, err := session.Open(context.Background(), eng, session.Options{

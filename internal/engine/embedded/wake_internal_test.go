@@ -12,6 +12,8 @@ import (
 )
 
 func TestWakePolicyHolds(t *testing.T) {
+	t.Parallel()
+
 	p := wakePolicy(0, time.Hour, 10*time.Minute, nil)
 	assert.Equal(t, wakeHold, p.Hold)
 	assert.NotNil(t, p.CallHold)
@@ -37,6 +39,8 @@ func (waitingAgents) WaitTimeout(tool string, args json.RawMessage) (time.Durati
 // and 30 seconds; a short wait, another tool, or bad arguments keep the
 // hold.
 func TestWaitHold(t *testing.T) {
+	t.Parallel()
+
 	hold := waitHold(5*time.Minute, time.Hour, 10*time.Minute, waitingAgents{})
 	for _, tc := range []struct {
 		name, tool, args string

@@ -29,6 +29,8 @@ import (
 // (a report's numbers: 243.8k of a 272k window, limit 244.8k) stops
 // automatic compaction for the run, once; one that left room does not.
 func TestAfterAuto_StopsWhenCompactingFreedNothing(t *testing.T) {
+	t.Parallel()
+
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
 	require.NoError(t, err)
 	newCompactor := func() *compactor {
@@ -64,6 +66,8 @@ func TestAfterAuto_StopsWhenCompactingFreedNothing(t *testing.T) {
 }
 
 func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
+	t.Parallel()
+
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
 	require.NoError(t, err)
 	forgotten, completed := false, false
@@ -92,6 +96,8 @@ func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
 }
 
 func TestClearScriptedDesktop(t *testing.T) {
+	t.Parallel()
+
 	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
 	status := shellStatus(t, "script", "cli", "private app data")
 	status.Operations[0].Status = operation.StatusAwaiting
@@ -137,6 +143,8 @@ func TestClearScriptedDesktop(t *testing.T) {
 }
 
 func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
+	t.Parallel()
+
 	covered := []llm.Item{
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
 		compaction.MarkProgress(factResult("desktop", contextbuilder.ToolCallRunningPayload)),
@@ -147,6 +155,8 @@ func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
 }
 
 func TestClearOverlappingCallsBeforeCut(t *testing.T) {
+	t.Parallel()
+
 	desktop := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}}
 	other := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}}
 	for _, calls := range [][]llm.Item{{desktop, desktop}, {desktop, other}, {other, desktop}} {
@@ -160,6 +170,8 @@ func TestClearOverlappingCallsBeforeCut(t *testing.T) {
 }
 
 func TestClearDuplicateInOneResponse(t *testing.T) {
+	t.Parallel()
+
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
 	require.NoError(t, err)
 	c := compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"), emit: func(core.Event) {}}
@@ -182,6 +194,8 @@ func TestClearDuplicateInOneResponse(t *testing.T) {
 }
 
 func TestClearConcurrentRemoteProjection(t *testing.T) {
+	t.Parallel()
+
 	input := []llm.Item{
 		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}},
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}},
@@ -204,6 +218,8 @@ func TestClearConcurrentRemoteProjection(t *testing.T) {
 }
 
 func TestClearDuplicateAfterCut(t *testing.T) {
+	t.Parallel()
+
 	h := newToolHistory()
 	desktop := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}}
 	other := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}}
@@ -230,6 +246,8 @@ func TestClearDuplicateAfterCut(t *testing.T) {
 }
 
 func TestClearAdvancingSummaryDeadline(t *testing.T) {
+	t.Parallel()
+
 	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
 	input := []llm.Item{{}, call, compaction.MarkProgress(factResult("cli", contextbuilder.ToolCallRunningPayload))}
 	clear, err := compaction.NewClear(input, time.Now())
@@ -253,6 +271,8 @@ func TestClearAdvancingSummaryDeadline(t *testing.T) {
 }
 
 func TestClearMismatchNeverSendsDiscardedHistory(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 	}
@@ -297,6 +317,8 @@ func TestClearMismatchNeverSendsDiscardedHistory(t *testing.T) {
 }
 
 func TestClearDropsQueuedDesktopResult(t *testing.T) {
+	t.Parallel()
+
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
 	require.NoError(t, err)
 	c := compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"), emit: func(core.Event) {}}
@@ -327,6 +349,8 @@ func TestClearDropsQueuedDesktopResult(t *testing.T) {
 
 // The retained prefix can be much shorter than the covered history.
 func TestPendingTokensOnCompactedView(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 	}
@@ -352,6 +376,8 @@ func TestPendingTokensOnCompactedView(t *testing.T) {
 // compaction kept; calls kept verbatim count, and a record that covers
 // more than is coverable (a /clear before an unanswered message) bounds it.
 func TestPendingCount(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 	}
@@ -368,6 +394,8 @@ func TestPendingCount(t *testing.T) {
 // The summary promotes the receipt's policy, replacing the same pending
 // developer input. The original tail length would subtract the summary.
 func TestAutoCompactionPromotedNotice(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 	}
@@ -437,6 +465,8 @@ func TestAutoCompactionPromotedNotice(t *testing.T) {
 // as retained. A fresh permission note before the call must not move
 // the result into the measured pending turn.
 func TestPendingTokensWithRemoteAndKeptCall(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 	}

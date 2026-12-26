@@ -41,6 +41,8 @@ func (r *recordingStore) AppendTurn(context.Context, session.ID, session.Turn) e
 // body. Another status or operation state, and the run's end, write it
 // whole first; other items pass it.
 func TestCheckpointStore_HoldsTerminalStates(t *testing.T) {
+	t.Parallel()
+
 	rec := &recordingStore{}
 	c := &checkpointStore{Store: rec}
 	ctx, state := t.Context(), []byte(`{"Result":{"Out":"big"}}`)

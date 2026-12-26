@@ -80,6 +80,8 @@ func codexToken() string {
 // runner's own client sends, byte for byte, headers included; the
 // openai-codex client compresses its body, as Codex does.
 func TestClients_MatchTheRunner(t *testing.T) {
+	t.Parallel()
+
 	rec := &recorder{}
 	srv := httptest.NewServer(rec)
 	t.Cleanup(srv.Close)

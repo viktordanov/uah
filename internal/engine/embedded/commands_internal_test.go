@@ -13,6 +13,8 @@ import (
 )
 
 func TestKillTargets(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		argv   []string
 		signal string
@@ -51,6 +53,8 @@ func TestKillTargets(t *testing.T) {
 // TestOwnKill allows a kill of a process in one of the run's running
 // commands' groups, and nothing else.
 func TestOwnKill(t *testing.T) {
+	t.Parallel()
+
 	own := exec.Command("sleep", "60")
 	own.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	require.NoError(t, own.Start())

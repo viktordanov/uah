@@ -23,6 +23,8 @@ import (
 // can name a directory. Check both kinds of continuation and a new file
 // after reopening, when discovery can only use the journal.
 func TestPreparedContextGoalPaths(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name    string
 		turns   int
@@ -100,6 +102,8 @@ func TestPreparedContextGoalPaths(t *testing.T) {
 // The new objective is supplied by the session, while its user_goal
 // record waits for the next run. Do not rely on that record for paths.
 func TestPreparedContextGoalEdit(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(gate) })
 	defer finish()
@@ -145,6 +149,8 @@ func TestPreparedContextGoalEdit(t *testing.T) {
 // A new goal turn can be preparing while the user interrupts the
 // session or sends an ordinary steer. The session loop must stay live.
 func TestPreparedContextGoalInterrupt(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"interrupt", "close", "pause", "edit", "steer", "clear"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -260,6 +266,8 @@ func TestPreparedContextGoalInterrupt(t *testing.T) {
 // Git and sandbox facts still change when directory instructions are off.
 // Only switching off all context preparation suppresses those updates.
 func TestPreparedContextGoalCheckout(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name    string
 		prepare bool
@@ -311,6 +319,8 @@ func TestPreparedContextGoalCheckout(t *testing.T) {
 // A live goal edit can introduce a skill after the opening batch. The
 // third request still needs the skill, but only one copy in the history.
 func TestGoalContinuationSkillMentions(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"edited", "set during run", "without preparation", "mentions off", "already visible"} {
 		t.Run(kind, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -376,6 +386,8 @@ func TestGoalContinuationSkillMentions(t *testing.T) {
 // goal turn removes it from the covered history, so the pending version
 // must remain available until the request is projected.
 func TestGoalSkillAfterSummary(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"manual", "automatic"} {
 		t.Run(kind, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -417,6 +429,8 @@ func TestGoalSkillAfterSummary(t *testing.T) {
 }
 
 func TestGoalSkillReversion(t *testing.T) {
+	t.Parallel()
+
 	one, two := make(chan struct{}), make(chan struct{})
 	first, second := sync.OnceFunc(func() { close(one) }), sync.OnceFunc(func() { close(two) })
 	defer first()

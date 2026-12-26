@@ -40,6 +40,8 @@ func advisorResult(id, text string) llm.Item {
 }
 
 func TestAdvisorTranscriptOmitsDiscovery(t *testing.T) {
+	t.Parallel()
+
 	var l lastRequests
 	req := llm.Request{Input: []llm.Item{
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "a", Search: true, Name: toolSearchName}},
@@ -61,6 +63,8 @@ func TestAdvisorTranscriptOmitsDiscovery(t *testing.T) {
 // placeholder for each call still without a result, and the request's
 // remote item; a response without the call is a stale pair.
 func TestLastRequests_Transcript(t *testing.T) {
+	t.Parallel()
+
 	var l lastRequests
 	record := l.recorder("s").record
 	req := llm.Request{
@@ -132,6 +136,8 @@ type seenRequest struct {
 // direct call, the advisor's included, is not, so it never replaces the
 // session's last request.
 func TestSwitcher_SeesTurnRequestsOnly(t *testing.T) {
+	t.Parallel()
+
 	client := &scriptedClient{}
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
 	require.NoError(t, err)
@@ -161,6 +167,8 @@ func TestSwitcher_SeesTurnRequestsOnly(t *testing.T) {
 // TestSwitcher_FallBackIsSeen: the retry of a request whose effort updates
 // the backend rejected is recorded, as the request that went out.
 func TestSwitcher_FallBackIsSeen(t *testing.T) {
+	t.Parallel()
+
 	rejection := &responsesapi.APIError{StatusCode: 400, Code: "invalid_value", Message: "Invalid value: 'configuration_update'.", Param: "input[2].type"}
 	client := &scriptedClient{replies: []func() (llm.Response, error){
 		func() (llm.Response, error) { return llm.Response{}, rejection },
@@ -190,6 +198,8 @@ func TestSwitcher_FallBackIsSeen(t *testing.T) {
 // TestWaitHold_Advisor: an advisor call is held for its timeout plus the
 // slack, unless that is within the hold.
 func TestWaitHold_Advisor(t *testing.T) {
+	t.Parallel()
+
 	call := llm.ToolCall{Name: toolAdvisor, Arguments: "{}"}
 	assert.Equal(t, 10*time.Minute+waitSlack, waitHold(5*time.Minute, time.Hour, 10*time.Minute, nil)(call))
 	assert.Zero(t, waitHold(5*time.Minute, time.Hour, 2*time.Second, nil)(call), "a short timeout keeps the hold")
@@ -197,6 +207,8 @@ func TestWaitHold_Advisor(t *testing.T) {
 }
 
 func TestShortDuration(t *testing.T) {
+	t.Parallel()
+
 	for d, want := range map[time.Duration]string{
 		10 * time.Minute: "10m", 2 * time.Second: "2s", time.Hour: "1h", 90 * time.Minute: "1h30m", 1500 * time.Millisecond: "1.5s",
 	} {
@@ -213,6 +225,8 @@ func advisorEngine(t *testing.T, provider string, a Advisor) *Engine {
 // TestEngine_Advisor: /advisor shows the advisor, turns it off and on for
 // the session tree, and picks its model; a subagent follows its root.
 func TestEngine_Advisor(t *testing.T) {
+	t.Parallel()
+
 	e := advisorEngine(t, "openai-codex", Advisor{Model: "m1"})
 	status, err := e.Advisor("root", "openai-codex", "")
 	require.NoError(t, err)
@@ -312,6 +326,8 @@ func TestEngine_Advisor(t *testing.T) {
 // /advisor command goes back to it; the status names the program and the
 // input.
 func TestEngine_AdvisorCommand(t *testing.T) {
+	t.Parallel()
+
 	cmd := Advisor{Command: []string{"claude", "-p"}, Input: engine.AdvisorInputJSON}
 	for _, provider := range []string{"openai-codex", "openai"} {
 		e := advisorEngine(t, provider, cmd)
@@ -361,6 +377,8 @@ func TestEngine_AdvisorCommand(t *testing.T) {
 // without [advisor] subagents; a disallowed tool or the policy leaves it
 // out.
 func TestOffersAdvisor(t *testing.T) {
+	t.Parallel()
+
 	wiringFor := func(a Advisor, p toolpolicy.Policy) *wiring {
 		return &wiring{e: New(Config{StateDir: t.TempDir(), Provider: "openai-codex", Advisor: a, Tools: p})}
 	}
@@ -396,6 +414,8 @@ func TestOffersAdvisor(t *testing.T) {
 // TestAdvisorRegistry: the tool has no parameters and its description says
 // when to call it; its name resolves when it is not offered.
 func TestAdvisorRegistry(t *testing.T) {
+	t.Parallel()
+
 	r := withAdvisor(tool.NewRegistry(tool.StaticTranslators{}), advisorTranslator{offered: true}, 3)
 	defs := r.StaticDefinitions()
 	require.Len(t, defs, 1)
@@ -446,6 +466,8 @@ func (a blockingAdapter) Respond(ctx context.Context, req llm.Request, _ llm.Req
 // then the ask; no tools; the effort and cache key; the remote item's
 // context.
 func TestAdvisorModel_Request(t *testing.T) {
+	t.Parallel()
+
 	reqs := make(chan llm.Request, 1)
 	answer := func(context.Context) (llm.Response, error) {
 		return llm.Response{Output: []llm.Item{advisorMessage(llm.RoleAssistant, "1. Check the edge case.")}, Usage: llm.Usage{InputTokens: 900, CachedInputTokens: 300, OutputTokens: 40}}, nil
@@ -490,8 +512,10 @@ func TestAdvisorModel_Request(t *testing.T) {
 // stale transcript, the provider's error, the timeout, the limit, and off;
 // a call that reached the model is in the advisor log.
 func TestAdvisorJobs_Advise(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
-	e := New(Config{StateDir: dir, Provider: "openai-codex", Advisor: Advisor{Model: "adv", Timeout: 50 * time.Millisecond, MaxUses: 3}})
+	e := New(Config{StateDir: dir, Provider: "openai-codex", Advisor: Advisor{Model: "adv", MaxUses: 3}})
 	logPath := filepath.Join(dir, "s"+engine.AdvisorLogSuffix)
 	jobs := func(client Client) *advisorJobs {
 		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
@@ -512,6 +536,9 @@ func TestAdvisorJobs_Advise(t *testing.T) {
 	assert.Equal(t, "The advisor is unavailable (failed to call the model: boom); go on without it.", text)
 	assert.Equal(t, "failed to call the model: boom", why)
 
+	// Only the call that must time out has a short limit: any other may be
+	// slower than that on a busy machine.
+	e.cfg.Advisor.Timeout = 50 * time.Millisecond
 	slow := jobs(blockingAdapter{})
 	text, why = slow.advise(t.Context(), "adv")
 	assert.Equal(t, "The advisor is unavailable (timeout after 50ms); go on without it.", text)
@@ -537,6 +564,8 @@ func TestAdvisorJobs_Advise(t *testing.T) {
 // without a model call, since its transcript was in memory; one the tool
 // policy cancels is canceled.
 func TestAdvisorJobs_Restored(t *testing.T) {
+	t.Parallel()
+
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{Type: advisorPlanType, Version: advisorPlanVersion, Data: jsontext.Value(`{"call_id":"adv"}`)})
 	require.NoError(t, err)
 	for status, want := range map[operation.Status]operation.Status{
@@ -565,6 +594,8 @@ func TestAdvisorJobs_Restored(t *testing.T) {
 // TestDirectKind_AdvisorEffort: at ultra an advisor call goes at the
 // effort it picked, max included; only ultra goes at ultra.
 func TestDirectKind_AdvisorEffort(t *testing.T) {
+	t.Parallel()
+
 	built := map[variant]*scriptedClient{}
 	sw, err := newSwitcher("m", variant{ultra: true}, 1, func(v variant) (Client, error) {
 		c := &scriptedClient{}
@@ -595,6 +626,8 @@ func TestDirectKind_AdvisorEffort(t *testing.T) {
 // "disabled"), adaptive effort leaves it, and every direct call, the
 // advisor's included, goes on a plain client at the effort it carries.
 func TestSwitcher_Persistent(t *testing.T) {
+	t.Parallel()
+
 	built := map[variant]*scriptedClient{}
 	sw, err := newSwitcher("m", variant{persistent: true}, 1, func(v variant) (Client, error) {
 		c := &scriptedClient{}
@@ -634,6 +667,8 @@ func TestSwitcher_Persistent(t *testing.T) {
 }
 
 func TestAdvisorModel_RetriesLlamaCPPOverflow(t *testing.T) {
+	t.Parallel()
+
 	client := &scriptedClient{replies: []func() (llm.Response, error){
 		func() (llm.Response, error) {
 			return llm.Response{Failure: &llm.Failure{
@@ -662,6 +697,8 @@ func TestAdvisorModel_RetriesLlamaCPPOverflow(t *testing.T) {
 // TestAdvisorModel_TooLarge: instructions that alone take the window send
 // nothing.
 func TestAdvisorModel_TooLarge(t *testing.T) {
+	t.Parallel()
+
 	reqs := make(chan llm.Request, 1)
 	m := advisorModel{adapter: blockingAdapter{reqs: reqs}, model: "adv", window: 1_000}
 	_, err := m.advise(t.Context(), advisorTranscript{system: strings.Repeat("rule ", 2_000)})
@@ -673,6 +710,8 @@ func TestAdvisorModel_TooLarge(t *testing.T) {
 // the advisor is on, whether none is set up, and whether the provider
 // lets /advisor <model> pick one.
 func TestEngine_AdvisorState(t *testing.T) {
+	t.Parallel()
+
 	cmd := advisorEngine(t, "openai", Advisor{Command: []string{"claude", "-p"}})
 	assert.Equal(t, engine.AdvisorState{On: true}, cmd.AdvisorState("s", "openai"))
 	_, err := cmd.Advisor("s", "openai", "off")
@@ -712,6 +751,8 @@ func TestEngine_AdvisorState(t *testing.T) {
 // persistent mode's messages as its own instructions; other developer
 // messages stay.
 func TestAdvisorTranscript_WithoutPersistentMode(t *testing.T) {
+	t.Parallel()
+
 	dev := func(text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}}
 	}

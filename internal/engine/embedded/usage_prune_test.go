@@ -16,6 +16,8 @@ import (
 // Put historical usage in the covered prefix before creating a real
 // checkpoint. Its byte offsets and digest must become stale after pruning.
 func TestPruneUsageBeforeCheckpoint(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "before summary"}, fakellm.Reply{Text: "SUMMARY"},
 		fakellm.Reply{Commands: []string{"echo once >> count"}}, fakellm.Reply{Text: "after summary"})
 	dir := filepath.Join(e.StateDir, "sessions")

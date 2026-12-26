@@ -93,6 +93,8 @@ func TestCheckpointAfterCachePrune(t *testing.T) {
 }
 
 func TestCheckpointActiveClear(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"answered", "superseded"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -145,6 +147,8 @@ func TestCheckpointActiveClear(t *testing.T) {
 // project instructions. Repeat the compaction and reopen from both
 // snapshots so an earlier relative mention cannot silently return.
 func TestCheckpointWorkspaceMove(t *testing.T) {
+	t.Parallel()
+
 	ok := fakellm.Reply{Text: "ok"}
 	summary := fakellm.Reply{Text: "SUMMARY"}
 	e := newEnv(t, ok, summary, ok)
@@ -190,6 +194,8 @@ func TestCheckpointWorkspaceMove(t *testing.T) {
 // The active answer can finish the run after the replacement context
 // is saved but before a clear reaches the compaction log.
 func TestCheckpointTerminalClear(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(gate) })
 	defer finish()

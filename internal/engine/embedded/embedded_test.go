@@ -121,6 +121,8 @@ func waitSeen(t *testing.T, s *fakellm.Server, n int) {
 }
 
 func TestEmbedded_RunsToolsAndAnswers(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "Listing.", Commands: []string{"echo one", "echo two"}},
 		fakellm.Reply{Text: "hello"},
@@ -198,6 +200,8 @@ func TestEmbedded_MatchesTheRunner(t *testing.T) {
 }
 
 func TestEmbedded_SteersALiveRun(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Text: "first answer", Gate: gate}, fakellm.Reply{Text: "second answer"})
 	s, ev := e.open(t, e.embedded(), "")
@@ -226,6 +230,8 @@ func TestEmbedded_SteersALiveRun(t *testing.T) {
 }
 
 func TestEmbedded_ChangesSettingsLive(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Commands: []string{"true"}, Gate: gate}, fakellm.Reply{Text: "done"})
 	s, ev := e.open(t, e.embedded(), "")
@@ -249,6 +255,8 @@ func TestEmbedded_ChangesSettingsLive(t *testing.T) {
 }
 
 func TestEmbedded_InterruptThenContinue(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Commands: []string{"sleep 30"}})
 	s, ev := e.open(t, e.embedded(), "")
 
@@ -275,6 +283,8 @@ func TestEmbedded_InterruptThenContinue(t *testing.T) {
 // message's run asks the model once, with both, and no request is
 // started and canceled first.
 func TestEmbedded_UnreadMessageGoesWithTheNext(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	t.Cleanup(func() { close(gate) })
 	e := newEnv(t, fakellm.Reply{Text: "never", Gate: gate}, fakellm.Reply{Text: "both"}, fakellm.Reply{Text: "extra"})
@@ -460,6 +470,8 @@ func sessionItemKinds(t *testing.T, path string) []string {
 }
 
 func TestEmbedded_PreToolUseHooks(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"rm -rf build", "echo original"}},
 		fakellm.Reply{Text: "done"},

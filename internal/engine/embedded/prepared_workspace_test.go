@@ -15,6 +15,8 @@ import (
 // A relative mention belongs to its original workspace. Moving into
 // that directory also changes who owns the top-level instructions.
 func TestPreparedWorkspaceMove(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"different", "descend", "disabled", "branch"} {
 		t.Run(action, func(t *testing.T) {
 			ok := fakellm.Reply{Text: "ok"}
@@ -80,6 +82,8 @@ func TestPreparedWorkspaceMove(t *testing.T) {
 }
 
 func TestPreparedWorkspaceMoveBeforeClear(t *testing.T) {
+	t.Parallel()
+
 	for _, move := range []bool{false, true} {
 		name := "same"
 		if move {

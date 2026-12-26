@@ -34,6 +34,8 @@ func readAttempt(t *testing.T, c *modelCall, stream string) string {
 // arrives, while the scanner finds the deltas in it: across reads, after
 // CRLF line ends, and after a long line.
 func TestAttemptBody(t *testing.T) {
+	t.Parallel()
+
 	long := `data: {"type":"response.output_item.done","item":{"text":"` + strings.Repeat("x", 1<<20) + `"}}`
 	body := strings.Join([]string{
 		`event: response.output_item.added`,
@@ -79,6 +81,8 @@ func TestAttemptBody(t *testing.T) {
 }
 
 func TestPendingDeltasKeepTheirBoundaries(t *testing.T) {
+	t.Parallel()
+
 	txt := func(id, text string) engine.TextDelta { return engine.TextDelta{ItemID: id, Text: text} }
 	why := func(part int, text string) engine.ReasoningDelta {
 		return engine.ReasoningDelta{ItemID: "r", Part: part, Text: text}
@@ -106,6 +110,8 @@ func TestPendingDeltasKeepTheirBoundaries(t *testing.T) {
 }
 
 func TestDeltaHandoff(t *testing.T) {
+	t.Parallel()
+
 	// Hand off a batch while the same answer is still growing. The next
 	// batch must contain only the new text.
 	sent := make(chan core.Event, 5) // four deltas and the final progress event

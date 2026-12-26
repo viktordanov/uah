@@ -16,6 +16,8 @@ import (
 )
 
 func TestMCPJobs_DesktopDelayedPastClear(t *testing.T) {
+	t.Parallel()
+
 	asked := false
 	computer := mcp.NewComputer(t.Context(), "test", func(context.Context, approval.Prompt) approval.Answer {
 		asked = true
@@ -41,6 +43,8 @@ func TestMCPJobs_DesktopDelayedPastClear(t *testing.T) {
 
 // A call found awaiting after a restart fails instead of running twice.
 func TestMCPJobs_InterruptedCallIsNotRepeated(t *testing.T) {
+	t.Parallel()
+
 	jobs := newMCPJobs(t.Context(), nil, mcpRun{})
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
 		Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(`{"server":"s","tool":"t","arguments":{}}`),
@@ -66,6 +70,8 @@ func TestMCPJobs_InterruptedCallIsNotRepeated(t *testing.T) {
 // Ready operations can return from disk without passing through the
 // current translator or tool policy. Only the exact saved identity runs.
 func TestMCPJobs_RequiresOfferedIdentity(t *testing.T) {
+	t.Parallel()
+
 	m, err := mcp.NewManager(map[string]mcp.ServerConfig{
 		"pending": {Command: "/nonexistent/must-not-start"},
 		"ready":   {Command: "/nonexistent/must-not-start"},

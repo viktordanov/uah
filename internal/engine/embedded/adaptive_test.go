@@ -80,6 +80,8 @@ func TestAdaptiveEffort(t *testing.T) {
 // lowers the run's next follow-up, without priming the session; turning it
 // off brings the next follow-up back to the session's effort.
 func TestAdaptiveEffort_ChangesLive(t *testing.T) {
+	t.Parallel()
+
 	gate, again := make(chan struct{}), make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Commands: []string{"true"}, Gate: gate}, fakellm.Reply{Commands: []string{"true"}, Gate: again}, fakellm.Reply{Text: "done"})
 	s, ev := e.openAdaptive(t, session.AdaptiveOff)
@@ -136,6 +138,8 @@ func (e *env) openUpdating(t *testing.T, model, value string, updates bool) (*se
 // Without effort_updates, or on a model without them, the request's effort
 // changes as before.
 func TestAdaptiveEffort_Updates(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		model   string

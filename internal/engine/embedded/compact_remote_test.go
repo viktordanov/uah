@@ -35,6 +35,8 @@ func inputTypes(t *testing.T, r fakellm.Request) []string {
 }
 
 func TestEmbedded_RemoteCompactionSendsTheProvidersItem(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"cat notes.md; echo boom >&2; exit 2"}},
 		fakellm.Reply{Text: "answer one"},
@@ -93,6 +95,8 @@ func TestEmbedded_RemoteCompactionSendsTheProvidersItem(t *testing.T) {
 }
 
 func TestEmbedded_RemoteCompactionFallsBackToASummary(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Text: "answer one"},
@@ -120,6 +124,8 @@ func TestEmbedded_RemoteCompactionFallsBackToASummary(t *testing.T) {
 // remote record the log refuses counts as a failed remote compaction, so
 // the local summary runs, as it does for a failed call.
 func TestEmbedded_RemoteCompactionThatCannotBeSavedFallsBackToASummary(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Text: "answer one"},
@@ -144,6 +150,8 @@ func TestEmbedded_RemoteCompactionThatCannotBeSavedFallsBackToASummary(t *testin
 }
 
 func TestEmbedded_ACompactFocusUsesTheSummary(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Text: "answer one"},
@@ -166,6 +174,8 @@ func TestEmbedded_ACompactFocusUsesTheSummary(t *testing.T) {
 // stubs, as Codex trims it; the record and its ledger are of the full
 // history.
 func TestEmbedded_RemoteCompactionOverTheWindowStubsToolOutputs(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"head -c 40000 /dev/zero | tr '\\0' x; echo b$((1+1))oom >&2; exit 2"}},
 		fakellm.Reply{Text: "answer one"},
@@ -203,6 +213,8 @@ func TestEmbedded_RemoteCompactionOverTheWindowStubsToolOutputs(t *testing.T) {
 // still over the window with every tool output a stub goes to the local
 // summary, which drops the oldest items to fit, with no remote call.
 func TestEmbedded_RemoteCompactionOverTheWindowSummarizesLocally(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"head -c 40000 /dev/zero | tr '\\0' x"}},
 		fakellm.Reply{Text: "answer one"},

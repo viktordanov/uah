@@ -17,6 +17,8 @@ import (
 )
 
 func TestCheckpointOpenDesktopCall(t *testing.T) {
+	t.Parallel()
+
 	call := llm.ToolCall{CallID: "id", Name: "computer_use"}
 	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}, {Type: llm.ItemToolCall, Data: call}}
 	rec, err := compaction.NewRecord(input, "summary", compaction.TriggerManual, "model", time.Now())
@@ -45,6 +47,8 @@ func BenchmarkCheckpointMissingPrefix(b *testing.B) {
 }
 
 func TestCheckpointLatestDesktopSummary(t *testing.T) {
+	t.Parallel()
+
 	log := compaction.OpenLog(t.TempDir(), "test")
 	rec := compaction.Record{Covered: 1, Hash: "hash", Shape: "shape", Summary: "valid"}
 	require.NoError(t, log.Append(rec))
@@ -63,6 +67,8 @@ func TestCheckpointLatestDesktopSummary(t *testing.T) {
 }
 
 func TestCheckpointForkSummaryEligibility(t *testing.T) {
+	t.Parallel()
+
 	log := compaction.OpenLog(t.TempDir(), "test")
 	for _, tc := range []struct {
 		record compaction.Record
@@ -84,6 +90,8 @@ func TestCheckpointForkSummaryEligibility(t *testing.T) {
 }
 
 func TestCheckpointSummarySnapshot(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	const id = "test"
 	log := compaction.OpenLog(dir, id)
@@ -118,6 +126,8 @@ func TestCheckpointSummarySnapshot(t *testing.T) {
 }
 
 func TestCheckpointSummaryRefusesSpecialFiles(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"symlink", "fifo", "directory"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
@@ -153,6 +163,8 @@ func TestCheckpointSummaryRefusesSpecialFiles(t *testing.T) {
 }
 
 func TestCheckpointDescriptorMustMatchValidatedSession(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.session.jsonl")
 	data := []byte("original\n")
@@ -191,6 +203,8 @@ func TestCheckpointDescriptorMustMatchValidatedSession(t *testing.T) {
 }
 
 func TestCheckpointMissingSummaryIsMismatch(t *testing.T) {
+	t.Parallel()
+
 	c := &compactor{anchor: &resumeAnchor{}}
 	input := []llm.Item{{}}
 	_, err := c.historyForSummary(t.Context(), input, &compactionAsk{})

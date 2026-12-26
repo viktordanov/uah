@@ -14,6 +14,8 @@ import (
 )
 
 func TestDispatchStopsOnSyncError(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []operation.Type{operation.TypeShell, operation.TypeRemoteJob} {
 		t.Run(string(kind), func(t *testing.T) {
 			file, err := os.CreateTemp(t.TempDir(), "journal")
@@ -31,6 +33,8 @@ func TestDispatchStopsOnSyncError(t *testing.T) {
 }
 
 func TestRestoreRemoteOperation(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []operation.RemoteJobPlanType{
 		engine.PatchPlanType, agentPlanType, mcpPlanType, advisorPlanType, shellPlanType,
 		engine.QuestionPlanType, engine.GoalPlanType,
@@ -59,6 +63,8 @@ func TestRestoreRemoteOperation(t *testing.T) {
 }
 
 func TestRestoreDesktopBeforeFirstRequest(t *testing.T) {
+	t.Parallel()
+
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
 		Type: mcpPlanType, Version: mcpPlanVersion, Data: []byte(`{"op":"computer_use","arguments":{"action":"list_apps"}}`),
 	})
@@ -81,6 +87,8 @@ func TestRestoreDesktopBeforeFirstRequest(t *testing.T) {
 }
 
 func TestRestoreShellPhases(t *testing.T) {
+	t.Parallel()
+
 	spec, err := operation.NewShellSpec(operation.ShellInput{Shell: "/bin/sh", Command: "echo test"}, t.TempDir(), 4096)
 	require.NoError(t, err)
 	op := operation.Operation{ID: "sh", Type: spec.Type, Version: spec.Version, Status: operation.StatusAwaiting, State: spec.State, MaxOutputLength: spec.MaxOutputLength}
@@ -108,6 +116,8 @@ func TestRestoreShellPhases(t *testing.T) {
 // A rewind can hide some work entirely. An operation marker for a
 // surviving start takes precedence, even before a final tool status.
 func TestRestoreVisibleOperations(t *testing.T) {
+	t.Parallel()
+
 	ready := operation.Operation{ID: "kept", Status: operation.StatusReady}
 	hidden := operation.Operation{ID: "hidden", Status: operation.StatusReady}
 	done := ready

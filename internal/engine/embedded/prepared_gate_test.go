@@ -20,6 +20,8 @@ import (
 // must accept an interrupt before that probe (even a slow read with no
 // cancellation support) returns. The next run takes any pending work.
 func TestPreparedContextInterruptLivePreparation(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"steer", "clear"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
@@ -90,6 +92,8 @@ func TestPreparedContextInterruptLivePreparation(t *testing.T) {
 // needs to record a patch refusal. Neither its decision nor a subsequent
 // interrupt should have to wait for the probe.
 func TestPreparedContextClearDuringPatch(t *testing.T) {
+	t.Parallel()
+
 	response := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(response) })
 	defer finish()

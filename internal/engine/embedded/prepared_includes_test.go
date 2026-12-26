@@ -16,6 +16,8 @@ import (
 )
 
 func TestPreparedContextSharedIncludes(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	cfg := preparedConfig(e)
 	root := e.Workspace
@@ -54,6 +56,8 @@ func TestPreparedContextSharedIncludes(t *testing.T) {
 }
 
 func TestPatchRulesWorkspaceChain(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"direct", "include", "link"} {
 		t.Run(kind, func(t *testing.T) {
 			pause := make(chan struct{})
@@ -113,6 +117,8 @@ func TestPatchRulesWorkspaceChain(t *testing.T) {
 }
 
 func TestPreparedUserFileInsideProject(t *testing.T) {
+	t.Parallel()
+
 	for _, project := range []bool{false, true} {
 		name := "only user"
 		if project {

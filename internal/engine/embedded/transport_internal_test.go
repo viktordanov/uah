@@ -41,16 +41,13 @@ func setLimit(t *testing.T, limit *time.Duration, d time.Duration) {
 func ask(t *testing.T, url string, headerTimeout time.Duration, diag io.Writer) ([]core.Event, error) {
 	t.Helper()
 
-	return askUntil(t, url, headerTimeout, diag, nil)
+	return askUntil(t, url, headerTimeout, 0, diag, nil)
 }
 
-// askStreamIdle is the switcher's stream idle timeout in ask, as the
-// engine's StreamIdleTimeout sets it (0: the default).
-var askStreamIdle time.Duration
-
-// askUntil is ask that cancels the request at the first event for which
-// stop, when set, reports true.
-func askUntil(t *testing.T, url string, headerTimeout time.Duration, diag io.Writer, stop func(core.Event) bool) ([]core.Event, error) {
+// askUntil is ask with the switcher's stream idle timeout, as the engine's
+// StreamIdleTimeout sets it (0: the default), that cancels the request at
+// the first event for which stop, when set, reports true.
+func askUntil(t *testing.T, url string, headerTimeout, streamIdle time.Duration, diag io.Writer, stop func(core.Event) bool) ([]core.Event, error) {
 	t.Helper()
 	const attempts = 3
 	ra, err := newClient("openai", remoteHTTPClient(nil, headerTimeout), ClientConfig{MaxAttempts: attempts}, responsesapi.Config{
@@ -60,7 +57,7 @@ func askUntil(t *testing.T, url string, headerTimeout time.Duration, diag io.Wri
 	t.Cleanup(func() { _ = ra.Close() })
 	sw, err := newSwitcher("m", variant{}, attempts, func(variant) (Client, error) { return ra, nil })
 	require.NoError(t, err)
-	sw.streamIdle = askStreamIdle
+	sw.streamIdle = streamIdle
 	var mu sync.Mutex
 	var events []core.Event
 	ctx, cancel := context.WithCancel(t.Context())
@@ -125,7 +122,7 @@ func TestModelCall_RetriesVisibly(t *testing.T) {
 			if tc.delay > 5*time.Second { // no need to wait it out
 				stop = func(e core.Event) bool { _, ok := e.(engine.Reconnecting); return ok }
 			}
-			events, err := askUntil(t, srv.URL, 0, nil, stop)
+			events, err := askUntil(t, srv.URL, 0, 0, nil, stop)
 			retries := only[engine.Reconnecting](events)
 			require.NotEmpty(t, retries)
 			assert.Equal(t, 2, retries[0].Attempt)
@@ -270,6 +267,8 @@ func TestModelCall_NoSuchHost(t *testing.T) {
 // TestModelCall_ToolProgress: an apply_patch being written reports its
 // file and size, and a progress without a tool once it is written.
 func TestModelCall_ToolProgress(t *testing.T) {
+	t.Parallel()
+
 	args := "*** Begin Patch\n*** Add File: a.go\n+package a\n*** End Patch\n"
 	// The header ends in the second piece; the pause lets its progress out
 	// before a later one replaces it in the queue.
@@ -298,6 +297,8 @@ func TestModelCall_ToolProgress(t *testing.T) {
 // TestModelCall_ToolProgressKeepsQuotes: an apply_patch's input arrives
 // raw, so a quote in its file's name stays in the name.
 func TestModelCall_ToolProgressKeepsQuotes(t *testing.T) {
+	t.Parallel()
+
 	input := "*** Begin Patch\n*** Add File: say \"hi\".go\n+package a\n*** End Patch"
 	cut := strings.Index(input, ".go\n") + len(".go\n")
 	srv := fakellm.New(t, fakellm.Reply{
@@ -322,6 +323,8 @@ func TestModelCall_ToolProgressKeepsQuotes(t *testing.T) {
 // the login's transport), have the timeouts and share an engine's
 // transport; a loopback server gets no header timeout.
 func TestModelTransport(t *testing.T) {
+	t.Parallel()
+
 	var ts transports
 	shared := ts.get(responseHeaderTimeout)
 	for _, hc := range []*http.Client{remoteHTTPClient(&ts, headerTimeout("https://api.openai.com/v1")), codexHTTPClient(ClientConfig{transports: &ts}, nil, "")} {
@@ -350,10 +353,11 @@ func TestModelTransport(t *testing.T) {
 // records the silence after its last data line, which longest_gap_ms
 // between data lines leaves out.
 func TestModelCall_StreamIdleFromTheEngine(t *testing.T) {
-	setLimit(t, &askStreamIdle, 200*time.Millisecond)
+	t.Parallel()
+
 	srv := fakellm.New(t, fakellm.Reply{Deltas: []string{"a"}, Hold: make(chan struct{})}, fakellm.Reply{Text: "back"})
 	var diag bytes.Buffer
-	events, err := ask(t, srv.URL, 0, &diag)
+	events, err := askUntil(t, srv.URL, 0, 200*time.Millisecond, &diag, nil)
 	require.NoError(t, err)
 	retries := only[engine.Reconnecting](events)
 	require.NotEmpty(t, retries)

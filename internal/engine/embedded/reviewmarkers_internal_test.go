@@ -20,6 +20,8 @@ type markerClient struct {
 func (markerClient) Close() error { return nil }
 
 func TestReviewMarkers(t *testing.T) {
+	t.Parallel()
+
 	for _, provider := range []string{"openai-codex", "openai", "openrouter", "fireworks", "ollama"} {
 		for _, enabled := range []bool{false, true} {
 			for _, kind := range []string{kindTurn, kindDirect, kindReview} {

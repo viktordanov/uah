@@ -20,6 +20,8 @@ import (
 // Execute each command once, outside the two replay paths, so they see
 // identical real terminal records. The fake summary supplies no evidence.
 func TestCheckpointToolReceipts(t *testing.T) {
+	t.Parallel()
+
 	command := "echo run >> attempts; test -f fixed || { cat reason >&2; exit 2; }"
 	check := fakellm.Reply{Commands: []string{command, "printf 'Exit code: 7\\n'"}}
 	apply := fakellm.Reply{Calls: []fakellm.Call{{Name: "apply_patch", Custom: true, Args: "*** Begin Patch\n*** Add File: proof.go\n+one\n+two\n*** End Patch"}}}
@@ -94,6 +96,8 @@ func TestCheckpointToolReceipts(t *testing.T) {
 // steer joins. The saved prefix must leave that real terminal receipt
 // in the tail so it is recorded once at the next automatic compaction.
 func TestCheckpointLateAutomaticReceipt(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()
@@ -148,6 +152,8 @@ func TestCheckpointLateAutomaticReceipt(t *testing.T) {
 // a live summary covers the result before the next task. Replay the very
 // same bytes with and without a checkpoint while the file is unreadable.
 func TestCheckpointPatchNotice(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()

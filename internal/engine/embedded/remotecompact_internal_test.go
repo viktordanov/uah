@@ -18,6 +18,8 @@ const chatgptStream = "event: response.output_item.added\n" +
 	`data: {"type":"response.completed","response":{"id":"r","status":"completed","output":[],"usage":{"input_tokens":124,"output_tokens":115}}}` + "\n\n"
 
 func TestRemoteCall_KeepsTheItemAndHidesItFromTheRunner(t *testing.T) {
+	t.Parallel()
+
 	call := &remoteCall{}
 	out := readAttempt(t, &modelCall{ctx: t.Context(), remote: call, final: map[string]bool{}}, chatgptStream)
 	item, err := call.result()
@@ -30,6 +32,8 @@ func TestRemoteCall_KeepsTheItemAndHidesItFromTheRunner(t *testing.T) {
 }
 
 func TestRemoteCall_AnAnswerWithoutAnItemFails(t *testing.T) {
+	t.Parallel()
+
 	call := &remoteCall{}
 	readAttempt(t, &modelCall{ctx: t.Context(), remote: call, final: map[string]bool{}},
 		`data: {"type":"response.completed","response":{"id":"r","status":"completed","output":[]}}`+"\n\n")
@@ -40,6 +44,8 @@ func TestRemoteCall_AnAnswerWithoutAnItemFails(t *testing.T) {
 // TestRemoteCall_ACutAnswerIsForgotten: the item of an attempt cut after
 // it is not the answer of the next attempt, which has none.
 func TestRemoteCall_ACutAnswerIsForgotten(t *testing.T) {
+	t.Parallel()
+
 	call := &remoteCall{}
 	c := &modelCall{ctx: t.Context(), remote: call, final: map[string]bool{}}
 	readAttempt(t, c, chatgptStream[:strings.Index(chatgptStream, "event: response.completed")])
@@ -49,10 +55,14 @@ func TestRemoteCall_ACutAnswerIsForgotten(t *testing.T) {
 }
 
 func TestRemoteCall_OtherRequestsPass(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, chatgptStream, readAttempt(t, &modelCall{ctx: t.Context(), final: map[string]bool{}}, chatgptStream))
 }
 
 func TestRemoteBodies(t *testing.T) {
+	t.Parallel()
+
 	body := []byte(`{"model":"m","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},` +
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"[uah-remote-compaction:abc] note"}]},` +
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"next"}]}],"stream":true}`)
@@ -66,6 +76,8 @@ func TestRemoteBodies(t *testing.T) {
 }
 
 func TestAppendInputPreservesEnvelope(t *testing.T) {
+	t.Parallel()
+
 	for _, raw := range []string{`{}`, `{"input":[]}`, `{"input":{}}`, `{"input":[1,`, `{"other":{"input":[1]}}`} {
 		assert.Equal(t, raw, string(appendInput([]byte(raw), compactionTrigger)))
 	}

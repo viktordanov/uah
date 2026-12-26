@@ -22,6 +22,8 @@ import (
 )
 
 func TestResumeInterruptedDesktop(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}},
 		fakellm.Reply{Text: "declined"}, fakellm.Reply{Text: "resumed"})
 	cfg := preparedConfig(e)
@@ -79,6 +81,8 @@ func TestDispatchSyncsTheWholeBatch(t *testing.T) {
 // A command may have run before the coordinator wrote the manager's first
 // update. Stop the journal at that boundary, keeping the real side effect.
 func TestResumeUncertainCommand(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Text: "SUMMARY"},
 		fakellm.Reply{Commands: []string{"echo once >> crash-counter; echo original-result"}}, fakellm.Reply{Text: "done"})
 	hits := embedded.WatchCheckpointRestores(t, e.Workspace)
@@ -165,6 +169,8 @@ func completedToolStatus(t *testing.T, store *localfile.Store, id runner.ID) ses
 // A crash before dispatch leaves the same record as one just after the
 // side effect. Even a genuinely unstarted command must not be sent again.
 func TestResumeNeverStartedCommand(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "resumed"})
 	store, err := localfile.New(filepath.Join(e.StateDir, "sessions"))
 	require.NoError(t, err)

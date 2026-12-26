@@ -45,6 +45,8 @@ func status(turnID, call string) sessionstore.Item {
 }
 
 func TestRewindPoint_TakesTheInputsThatWentWithTheMessage(t *testing.T) {
+	t.Parallel()
+
 	items := []sessionstore.Item{
 		input(t, "m1", "first"), turn("t1"), response("t1", "c1"), status("t1", "c1"), turn("t2"), response("t2"),
 		input(t, "note", "a note"), input(t, "q1", "queued"), input(t, "m2", "second"), turn("t3"), response("t3"),
@@ -61,6 +63,8 @@ func TestRewindPoint_TakesTheInputsThatWentWithTheMessage(t *testing.T) {
 }
 
 func TestRewindPoint_KeepsTheDeveloperMessage(t *testing.T) {
+	t.Parallel()
+
 	prepared := input(t, "ctx", "<context_preparation>\n</context_preparation>")
 	in := prepared.Data.(inbox.Input)
 	in.Kind = inbox.InputDeveloper
@@ -74,6 +78,8 @@ func TestRewindPoint_KeepsTheDeveloperMessage(t *testing.T) {
 }
 
 func TestRewindPoint_TakesOnlyTaggedTaskUpdates(t *testing.T) {
+	t.Parallel()
+
 	dev := func(id, text string) sessionstore.Item {
 		it := input(t, id, text)
 		in := it.Data.(inbox.Input)
@@ -100,6 +106,8 @@ func TestRewindPoint_TakesOnlyTaggedTaskUpdates(t *testing.T) {
 }
 
 func TestRewindPoint_TrimsCachedRules(t *testing.T) {
+	t.Parallel()
+
 	rule := contextMessage(contextprep.Update(contextprep.DirectoryPrefix+"api", "api rules"), "version")
 	in, err := messageInput(rule)
 	require.NoError(t, err)
@@ -116,6 +124,8 @@ func TestRewindPoint_TrimsCachedRules(t *testing.T) {
 }
 
 func TestPreparedContextResetAfterRewindAndFork(t *testing.T) {
+	t.Parallel()
+
 	items := []sessionstore.Item{response("before"), input(t, "user", "one"), response("later"), input(t, "another", "two")}
 	for i := range items {
 		items[i].Sequence = sessionstore.Sequence(i + 11)
@@ -131,6 +141,8 @@ func TestPreparedContextResetAfterRewindAndFork(t *testing.T) {
 }
 
 func TestRewindLegacyClear(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now()
 	items := []sessionstore.Item{input(t, "a", "task"), response("a"), input(t, "b", "second"), response("b")}
 	for i := range items {
@@ -151,6 +163,8 @@ func TestRewindLegacyClear(t *testing.T) {
 }
 
 func TestRewindKeepsSurvivingClearAcrossAbandonedRecords(t *testing.T) {
+	t.Parallel()
+
 	items := []sessionstore.Item{response("before"), response("discarded"), input(t, "baseline", "context")}
 	in := items[2].Data.(inbox.Input)
 	in.Kind = inbox.InputDeveloper
@@ -170,6 +184,8 @@ func TestRewindKeepsSurvivingClearAcrossAbandonedRecords(t *testing.T) {
 }
 
 func TestRewindPoint_RefusesAMessageSentWhileAToolCallWaited(t *testing.T) {
+	t.Parallel()
+
 	items := []sessionstore.Item{
 		input(t, "m1", "first"), turn("t1"), response("t1", "c1"),
 		input(t, "steer", "also this"), status("t1", "c1"), turn("t2"), response("t2"),

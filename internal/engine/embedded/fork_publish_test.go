@@ -20,6 +20,7 @@ import (
 )
 
 func TestCheckpointForkLateRecordFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// The first item exceeds the staging buffer and reaches the file.
 	// An invalid final payload must still leave no visible child.
@@ -34,6 +35,7 @@ func TestCheckpointForkLateRecordFailure(t *testing.T) {
 }
 
 func TestCheckpointForkSummaryWriteFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	history := forkHistory{records: []compaction.Record{{Covered: 1, Hash: "hash", Remote: jsontext.Value("{")}}}
 	err := createFork(t.Context(), history, dir, "parent", "child")
@@ -44,6 +46,7 @@ func TestCheckpointForkSummaryWriteFailure(t *testing.T) {
 }
 
 func TestCheckpointForkPartialPublication(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	stage := t.TempDir()
 	put := func(dir, name, body string) {
@@ -125,6 +128,7 @@ func TestCheckpointForkAuxiliaryMetadata(t *testing.T) {
 }
 
 func TestCheckpointForkRollback(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"published", "already gone", "missing proof", "replacement", "unlink denied"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()

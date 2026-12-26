@@ -17,6 +17,8 @@ import (
 // call's result reach the stream as engine.ToolOutput, and a reloaded
 // transcript has the same events after the calls.
 func TestToolOutput_LiveAndReloaded(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Text: "Trying.", Commands: []string{"echo fine", "echo 'no such file' >&2; exit 3"}, Calls: []fakellm.Call{call("mcp__test__echo", `{"text":"hi"}`)}},
 		fakellm.Reply{Text: "done"},

@@ -72,6 +72,8 @@ func TestEmbedded_Sandbox(t *testing.T) {
 // sandbox: it can write the session's private $TMPDIR, under its operation
 // directory, and nothing else.
 func TestEmbedded_SandboxReadOnlyTempDir(t *testing.T) {
+	t.Parallel()
+
 	ws := t.TempDir()
 	policy := sandbox.Policy{Mode: sandbox.ReadOnly, Workspace: ws}
 	if _, err := policy.Wrap([]string{"/bin/sh"}); err != nil {
@@ -111,6 +113,8 @@ func TestEmbedded_SandboxReadOnlyTempDir(t *testing.T) {
 // so a compaction saved before Shape, which only its hash guards, still
 // applies instead of leaving the full history.
 func TestEmbedded_CompactionSurvivesANewSandboxPolicy(t *testing.T) {
+	t.Parallel()
+
 	ws := t.TempDir()
 	policy := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws}
 	if _, err := policy.Wrap([]string{"/bin/sh"}); err != nil {

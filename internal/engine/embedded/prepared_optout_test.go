@@ -15,6 +15,8 @@ import (
 // A resumed session can change both its host prompt and instruction
 // policy. Preserve the prefix until compaction, but revoke its rules once.
 func TestPreparedContextRetireRules(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name                  string
 		off, custom, disabled bool
@@ -83,6 +85,8 @@ func TestPreparedContextRetireRules(t *testing.T) {
 // discovery. Reopening must recover paths mentioned since that check,
 // ignore older opted-out mentions and withdraw the new rules once.
 func TestPreparedContextReenabledFailure(t *testing.T) {
+	t.Parallel()
+
 	for _, optout := range []string{"instructions off", "custom prompt", "both off"} {
 		t.Run(optout, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "off"}, fakellm.Reply{Text: "failed"}, fakellm.Reply{Text: "continued"}, fakellm.Reply{Text: "off again"}, fakellm.Reply{Text: "stable"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "after compact"}, fakellm.Reply{Text: "enabled again"}, fakellm.Reply{Text: "readable"})

@@ -15,6 +15,8 @@ import (
 // starts goes with its first model request, not as a second request that
 // cancels the first (uah-core v0.9.1 reads queued events first).
 func TestEmbedded_SteerRightAfterSubmit(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "a"}, fakellm.Reply{Text: "b"}, fakellm.Reply{Text: "c"})
 	s, ev := e.open(t, e.embedded(), "")
 
@@ -32,6 +34,8 @@ func TestEmbedded_SteerRightAfterSubmit(t *testing.T) {
 // TestEmbedded_InterruptRightAfterSubmit: an interrupt while the run
 // starts sends no model request.
 func TestEmbedded_InterruptRightAfterSubmit(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "a"})
 	s, ev := e.open(t, e.embedded(), "")
 

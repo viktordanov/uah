@@ -107,6 +107,8 @@ func TestEmbedded_AutoMode(t *testing.T) {
 // approvals_reviewer = user outside Auto mode, the user is asked and no
 // review runs.
 func TestEmbedded_WorkspaceModeAsksTheUser(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true, mode: approval.ModeWorkspace}, escalate)
 	e.run(t)
 	e.approve(t, approval.Approve)
@@ -120,6 +122,8 @@ func TestEmbedded_WorkspaceModeAsksTheUser(t *testing.T) {
 // user: once the reviewer's circuit breaker opens (three denials in a
 // row), the next escalation is declined with the reason, not asked.
 func TestEmbedded_AutoModeBreaker(t *testing.T) {
+	t.Parallel()
+
 	deny := fakellm.Reply{Text: `{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"No."}`}
 	e := newApprovalEnv(t, approvalOpts{interactive: true, mode: approval.ModeAuto}, func(outside string) []fakellm.Reply {
 		var replies []fakellm.Reply

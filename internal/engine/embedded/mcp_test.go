@@ -23,7 +23,25 @@ import (
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
 
+// mcpManager is a manager whose test server is connected: a run gives an
+// optional server only a short grace to start, and goes on without it.
 func mcpManager(t *testing.T, e *env, cfg mcp.ServerConfig) *mcp.Manager {
+	t.Helper()
+	m := startingMCP(t, e, cfg)
+	connectMCP(t, m)
+
+	return m
+}
+
+// connectMCP waits until the manager's servers have started.
+func connectMCP(t *testing.T, m *mcp.Manager) {
+	t.Helper()
+	_, err := m.Tools(t.Context())
+	require.NoError(t, err)
+}
+
+// startingMCP is a manager whose test server starts with the first run.
+func startingMCP(t *testing.T, e *env, cfg mcp.ServerConfig) *mcp.Manager {
 	t.Helper()
 	cfg.Command = harnesstest.MCPServer(t)
 	m, err := mcp.NewManager(map[string]mcp.ServerConfig{"test": cfg}, mcp.Options{Workspace: e.Workspace, RestartDelay: 10 * time.Millisecond})
@@ -40,6 +58,8 @@ func (e *env) withMCP(m *mcp.Manager, runner *hooks.Runner) *embedded.Engine {
 func call(name, args string) fakellm.Call { return fakellm.Call{Name: name, Args: args} }
 
 func TestEmbedded_ComputerUseConsent(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name    string
 		enabled bool
@@ -108,6 +128,8 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 }
 
 func TestEmbedded_ComputerUseDirectResume(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, source, parent string
 		main                 bool
@@ -163,6 +185,8 @@ func TestEmbedded_ComputerUseDirectResume(t *testing.T) {
 }
 
 func TestEmbedded_ClearWithdrawsDesktopConsent(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"direct", "prepared"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}}, fakellm.Reply{Text: "done"})
@@ -195,6 +219,8 @@ func TestEmbedded_ClearWithdrawsDesktopConsent(t *testing.T) {
 }
 
 func TestEmbedded_DesktopAfterIdleClear(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"direct", "prepared"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}}, fakellm.Reply{Text: "done"})
@@ -214,6 +240,8 @@ func TestEmbedded_DesktopAfterIdleClear(t *testing.T) {
 }
 
 func TestEmbedded_ClearDuringDesktopInference(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"direct", "prepared"} {
 		t.Run(mode, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -242,6 +270,8 @@ func TestEmbedded_ClearDuringDesktopInference(t *testing.T) {
 }
 
 func TestEmbedded_ClearDuringDesktopHook(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
 	runner, err := hooks.New([]hooks.Hook{{
 		Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser,
@@ -270,6 +300,8 @@ func TestEmbedded_ClearDuringDesktopHook(t *testing.T) {
 }
 
 func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
 		call("computer_use", `{"action":"type","app":"Notes","text":"hello"}`),
 		call("computer_use", `{"action":"key","app":"Notes","text":"Return"}`),
@@ -291,6 +323,8 @@ func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
 }
 
 func TestEmbedded_ComputerUseRejectsMixedResponse(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
 		call("computer_use", `{"action":"list_apps"}`), call("Bash", `{"command":"echo sibling"}`),
 	}}, fakellm.Reply{Text: "stopped"})
@@ -311,6 +345,8 @@ func TestEmbedded_ComputerUseRejectsMixedResponse(t *testing.T) {
 }
 
 func TestEmbedded_ComputerUseAfterSteer(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"running", "finished before reply"} {
 		t.Run(mode, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -394,6 +430,8 @@ func TestEmbedded_MCPTools(t *testing.T) {
 }
 
 func TestEmbedded_MCPServerCrashes(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__crash", `{}`)}},
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__echo", `{"text":"again"}`)}},
@@ -478,6 +516,8 @@ func TestEmbedded_MCPToolListChangesAtTheNextRun(t *testing.T) {
 }
 
 func TestEmbedded_MCPResumesWithoutTheServer(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__echo", `{"text":"before"}`)}},
 		fakellm.Reply{Text: "first"},
@@ -530,6 +570,8 @@ func TestEmbedded_MCPInterruptThenContinue(t *testing.T) {
 // same prompt as sandbox escalations: an approval runs it, a decline tells
 // the model.
 func TestEmbedded_MCPApproval(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		answer approval.Answer
 		want   string
@@ -561,6 +603,8 @@ func TestEmbedded_MCPApproval(t *testing.T) {
 // TestEmbedded_MCPPreToolUseAllow: a PreToolUse "allow" approves an MCP
 // call whose approval_mode is prompt, headless, without asking.
 func TestEmbedded_MCPPreToolUseAllow(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__echo", `{"text":"allowed"}`)}}, fakellm.Reply{Text: "done"})
 	m := mcpManager(t, e, mcp.ServerConfig{Tools: map[string]mcp.ToolConfig{"echo": {ApprovalMode: mcp.ApprovalPrompt}}})
 	runner, err := hooks.New([]hooks.Hook{{
@@ -585,6 +629,8 @@ func TestEmbedded_MCPPreToolUseAllow(t *testing.T) {
 // output is; arguments that are not a JSON object are refused before
 // anyone is asked to approve them.
 func TestEmbedded_MCPBoundsOutputAndChecksArguments(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__test__big", `{"n":2000000}`), call("mcp__test__echo", `not json`), call("mcp__test__echo", `[1]`)}},
 		fakellm.Reply{Text: "waiting"},
@@ -614,6 +660,8 @@ func TestEmbedded_MCPBoundsOutputAndChecksArguments(t *testing.T) {
 }
 
 func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"plain", "server", "policy", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}
@@ -625,7 +673,7 @@ func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
 			require.NoError(t, err)
 			cfg := embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, Hooks: runner}
 			if mode == "server" {
-				cfg.MCP = mcpManager(t, e, mcp.ServerConfig{Required: true})
+				cfg.MCP = startingMCP(t, e, mcp.ServerConfig{Required: true})
 			}
 			if mode == "policy" {
 				cfg.Tools = toolpolicy.Policy{Allow: []string{"Bash"}}
@@ -653,6 +701,8 @@ func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
 }
 
 func TestEmbedded_DiscoveryWithoutApproval(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
 	cfg := preparedConfig(e)
 	cfg.ComputerUse = true
@@ -665,6 +715,8 @@ func TestEmbedded_DiscoveryWithoutApproval(t *testing.T) {
 }
 
 func TestEmbedded_DeclinedInputSkipsPostHook(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}},
 		fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"key","app":"Notes","text":"Return"}`)}}, fakellm.Reply{Text: "done"})
 	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PostToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `cat >> dispatched`}, {Event: hooks.Stop, Source: hooks.SourceUser, Command: `echo done > hook-barrier`}}, nil, e.Workspace)
@@ -691,6 +743,8 @@ func TestEmbedded_DeclinedInputSkipsPostHook(t *testing.T) {
 }
 
 func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}},
 		fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo competing > sibling"}`)}},
@@ -733,6 +787,8 @@ func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
 }
 
 func TestEmbedded_HeldDesktopFollowUp(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"clear", "resume"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t,

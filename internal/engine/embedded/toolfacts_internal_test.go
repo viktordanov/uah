@@ -23,6 +23,8 @@ func factResult(id, text string) llm.Item {
 }
 
 func TestToolFacts_MatchTerminalJobAndReusedCallID(t *testing.T) {
+	t.Parallel()
+
 	op := operation.Operation{ID: "j", Status: operation.StatusCompleted}
 	s := sessionstore.ToolCallStatus{Status: tool.CallStatus{WaitingFor: []operation.ID{"k"}}, Operations: []operation.Operation{op}}
 	_, ok := completedOperation(s)
@@ -58,6 +60,8 @@ func TestToolFacts_MatchTerminalJobAndReusedCallID(t *testing.T) {
 }
 
 func TestToolFacts_OnlyInjectedNotificationsCountOnce(t *testing.T) {
+	t.Parallel()
+
 	h := newToolHistory()
 	launch := anchored(marker{id: "start", n: 1}, compaction.Outcome{CallID: "start", JobID: "launch", Directory: "/work", Command: "build", Started: 1})
 	h.launches[shellKey{"shell-1", shellRef("/log", launch.Command)}] = []toolStart{launch}

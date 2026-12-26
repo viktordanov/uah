@@ -11,6 +11,8 @@ import (
 // output pass through the web searches' insertion and the remote
 // compaction's replacement byte for byte, and anchor a search by their ID.
 func TestBodyRewritesKeepCustomToolCalls(t *testing.T) {
+	t.Parallel()
+
 	call := `{"type":"custom_tool_call","id":"ctc_1","call_id":"c1","name":"apply_patch",` +
 		`"input":"*** Begin Patch\n*** Add File: a.txt\n+{\"input\":[1]}\n*** End Patch\n"}`
 	output := `{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Success."}]}`

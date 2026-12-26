@@ -18,6 +18,8 @@ import (
 // A disabled run can have startup tasks and live steers. They remain in
 // history, but neither supplies paths for a later unrelated continuation.
 func TestPreparedContextDisabledTasks(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(gate) })
 	defer finish()
@@ -70,6 +72,8 @@ func TestPreparedContextDisabledTasks(t *testing.T) {
 // The withdrawn worker is still inside a non-cancellable probe. The
 // next steer must be deliverable before that probe exits.
 func TestPreparedContextWithdrawSteer(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(gate) })
 	defer finish()

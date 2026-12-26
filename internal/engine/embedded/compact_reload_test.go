@@ -15,6 +15,8 @@ import (
 )
 
 func TestEmbedded_ReloadedTranscriptShowsCompactions(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Commands: []string{"echo one"}}, fakellm.Reply{Text: "answer one"},
 		fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "answer two"})
 	s, ev := e.open(t, e.compacting(0), "")

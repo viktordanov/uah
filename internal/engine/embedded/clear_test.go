@@ -11,6 +11,8 @@ import (
 )
 
 func TestEmbedded_ClearStartsFreshInTheSameSession(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}},
 		fakellm.Reply{Text: "answer one"},

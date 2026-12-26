@@ -21,6 +21,8 @@ func (e *env) withCompaction(c compaction.Settings, window int64) *embedded.Engi
 }
 
 func TestEmbedded_CompactsWithTheConfiguredModelPromptAndFocus(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "answer one"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "answer two"})
 	eng := e.withCompaction(compaction.Settings{Model: "gpt-small", Effort: llm.ReasoningEffortLow, Prompt: "CUSTOM PROMPT", UserMessageMaxTokens: 7}, 0)
 	s, ev := e.open(t, eng, "")
@@ -50,6 +52,8 @@ func TestEmbedded_CompactsWithTheConfiguredModelPromptAndFocus(t *testing.T) {
 }
 
 func TestEmbedded_TokenLimitCompactsBeforeThePercent(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}, InputTokens: 5_000},
 		fakellm.Reply{Text: "AUTO"},
@@ -68,6 +72,8 @@ func TestEmbedded_TokenLimitCompactsBeforeThePercent(t *testing.T) {
 // A compaction that leaves the context above the automatic limit (here,
 // one long kept message) would otherwise compact again before every request.
 func TestEmbedded_AutoCompactionStopsWhenItCannotGetUnderTheLimit(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo one"}, InputTokens: 60_000},
 		fakellm.Reply{Text: "S1"},

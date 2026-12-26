@@ -20,6 +20,8 @@ import (
 // the shorter goal-change record had to omit it. Status and wrapper
 // words cannot acquire instructions when a session reopens.
 func TestCheckpointGoalPaths(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"enabled", "omitted record", "disabled", "instructions off", "cleared"} {
 		t.Run(kind, func(t *testing.T) {
 			ok := fakellm.Reply{Text: "ok"}
@@ -77,6 +79,8 @@ func TestCheckpointGoalPaths(t *testing.T) {
 // Keep the goal skill that follows the summary even if the earlier
 // copy was compacted. The new user message has no skill mention.
 func TestCheckpointGoalSkillAfterSummary(t *testing.T) {
+	t.Parallel()
+
 	ok := fakellm.Reply{Text: "ok"}
 	e := newEnv(t, fakellm.Reply{Text: "first", InputTokens: 250_000}, fakellm.Reply{Text: "SUMMARY"}, ok)
 	const body = "Instructions to keep after the summary"
@@ -111,6 +115,8 @@ func TestCheckpointGoalSkillAfterSummary(t *testing.T) {
 }
 
 func TestCheckpointOmittedWorkspace(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"unchanged", "updated", "alias", "over-budget alias", "clear"} {
 		t.Run(kind, func(t *testing.T) {
 			ok := fakellm.Reply{Text: "ok"}

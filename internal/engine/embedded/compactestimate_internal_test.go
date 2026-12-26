@@ -38,6 +38,8 @@ func (reasoningClient) Close() error { return nil }
 // whole request's tools as the response counted them for the same tools,
 // else by their definitions.
 func TestCompactor_EstimatesReasoningByItsTokens(t *testing.T) {
+	t.Parallel()
+
 	sw, err := newSwitcher("gpt-6-astra", variant{}, 1, func(variant) (Client, error) { return reasoningClient{}, nil })
 	require.NoError(t, err)
 	c := &compactor{ctx: t.Context(), next: sw, window: 272_000, settings: compaction.Settings{Percent: 90}, emit: func(core.Event) {}}

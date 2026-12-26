@@ -18,6 +18,8 @@ import (
 )
 
 func TestSideSessionCloseCancelsPendingQuestion(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Gate: gate, Text: "late answer"})
 	defer close(gate)
@@ -41,6 +43,8 @@ func TestSideSessionCloseCancelsPendingQuestion(t *testing.T) {
 // Use the same embedded engine and event logs that supply real resumes,
 // forks, compaction, the search index and session exports.
 func TestSideIsolationAfterCompactionResumeAndFork(t *testing.T) {
+	t.Parallel()
+
 	const marker = "btw-only-671ad8"
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo first"}}, fakellm.Reply{Text: "main reply"},

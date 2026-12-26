@@ -16,6 +16,8 @@ import (
 )
 
 func TestProgressBuilderLegacyDeadline(t *testing.T) {
+	t.Parallel()
+
 	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
 	waiting := compaction.MarkProgress(factResult("cli", contextbuilder.ToolCallRunningPayload))
 	done := factResult("cli", progressPayload)
@@ -43,6 +45,8 @@ func TestProgressBuilderLegacyDeadline(t *testing.T) {
 }
 
 func TestProgressBuilderPreservesOverlappingResultTypes(t *testing.T) {
+	t.Parallel()
+
 	b := &progressBuilder{Builder: contextbuilder.NewBuilder()}
 	b.AddModelResponse(llm.Response{Output: []llm.Item{
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}},
@@ -60,6 +64,8 @@ func TestProgressBuilderPreservesOverlappingResultTypes(t *testing.T) {
 }
 
 func TestProgressBuilderLegacyOverlap(t *testing.T) {
+	t.Parallel()
+
 	build := func(b contextbuilder.Builder, text string) []llm.Item {
 		t.Helper()
 		b.AddModelResponse(response("one", "cli").Data.(sessionstore.ModelResponse).Response)
@@ -96,6 +102,8 @@ func TestProgressBuilderLegacyOverlap(t *testing.T) {
 }
 
 func TestProgressBuilder(t *testing.T) {
+	t.Parallel()
+
 	b := &progressBuilder{Builder: contextbuilder.NewBuilder()}
 	output := func(value string) []llm.ToolResultOutput {
 		return []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: value}}
@@ -155,6 +163,8 @@ func TestProgressBuilder(t *testing.T) {
 // translated result's stamp on, so the user's answer reaches the reviewer
 // as theirs.
 func TestProgressBuilderKeepsResultOrigin(t *testing.T) {
+	t.Parallel()
+
 	b := &progressBuilder{Builder: contextbuilder.NewBuilder()}
 	b.AddModelResponse(llm.Response{Output: []llm.Item{{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "q", Name: "request_user_input"}}}})
 	contextbuilder.AddResult(b, llm.ToolResult{CallID: "q", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "{}"}}, Origin: "user-answer:00"}, false)

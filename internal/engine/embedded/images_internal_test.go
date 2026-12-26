@@ -59,6 +59,8 @@ var (
 // removes items before a message with a pasted image; its call keeps its ID,
 // so the request's prefix from that message on stays the same.
 func TestWithImages_IDsSurviveRemovedItems(t *testing.T) {
+	t.Parallel()
+
 	history := []llm.Item{
 		plain(llm.RoleUser, "first"),
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "call-1", Name: "Bash", Arguments: `{"command":"ls"}`}},
@@ -83,6 +85,8 @@ func TestWithImages_IDsSurviveRemovedItems(t *testing.T) {
 // in two messages, and in two identical messages gets a new ID each time,
 // and dropping the first message keeps the second's ID.
 func TestWithImages_IDsAreUnique(t *testing.T) {
+	t.Parallel()
+
 	history := []llm.Item{
 		pasted(t, "compare [Image #1] and [Image #2]", refA, refA),
 		pasted(t, "and [Image #1]?", refA),

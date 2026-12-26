@@ -27,6 +27,8 @@ import (
 // next run before it can respond, then ask for a live clear. Its boundary
 // and directory guidance must account for both runs' unanswered messages.
 func TestPreparedContextResumeThenLiveClear(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"ordinary", "sidecar", "changed mode", "updated", "unreadable", "answered", "rejected", "rewound", "opted out", "moved", "legacy", "compacted", "after idle clear", "notification", "attachment"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -168,6 +170,8 @@ func TestPreparedContextResumeThenLiveClear(t *testing.T) {
 
 // Leave the accepted inputs durable, but not their clear or their answer.
 func TestPreparedContextRecoverUnansweredClear(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	defer close(gate)
 	e := newEnv(t, fakellm.Reply{Text: "history"}, fakellm.Reply{Text: "canceled", Gate: gate}, fakellm.Reply{Text: "interrupted answer"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "followup"})
@@ -210,6 +214,8 @@ func TestPreparedContextRecoverUnansweredClear(t *testing.T) {
 // journal after its live clear marker, before the queued steer and
 // before the coordinator commits any replacement response.
 func TestPreparedContextRecoverActiveClear(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"unchanged", "changed", "created", "removed", "unreadable", "post-marker rule", "post-marker disable both", "second clear", "later path only", "case variant", "repeated alias", "replaced alias", "instructions off", "preparation off", "opted out at submit"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})

@@ -123,6 +123,8 @@ func TestPreparedDirectoryReplaced(t *testing.T) {
 }
 
 func TestPreparedDivergentChain(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"sibling", "outside", "ancestor"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -157,6 +159,8 @@ func TestPreparedDivergentChain(t *testing.T) {
 }
 
 func TestPreparedSameAncestorSpelling(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	api := filepath.Join(root, "src", "api")
 	require.NoError(t, os.MkdirAll(api, 0700))

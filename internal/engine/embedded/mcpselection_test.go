@@ -45,6 +45,8 @@ func namedServer(t *testing.T, raw, result string, start func()) string {
 }
 
 func TestEmbedded_MCPPendingServerCannotPassRoleApproval(t *testing.T) {
+	t.Parallel()
+
 	const ambiguous = "mcp__a_b__echo"
 	const unique = "mcp__ok__echo"
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call(ambiguous, "{}"), call(unique, "{}")}}, fakellm.Reply{Text: "done"})
@@ -93,6 +95,8 @@ func TestEmbedded_MCPPendingServerCannotPassRoleApproval(t *testing.T) {
 }
 
 func TestEmbedded_MCPWaitsForShortenedTool(t *testing.T) {
+	t.Parallel()
+
 	raw := strings.Repeat("look_up_", 7)
 	name := mcp.Qualify([]mcp.Tool{{Server: "documents", Tool: raw}})[0].Name
 	require.Len(t, name, mcp.MaxNameLength)
@@ -100,6 +104,8 @@ func TestEmbedded_MCPWaitsForShortenedTool(t *testing.T) {
 }
 
 func TestEmbedded_MCPWaitsForSanitizedTool(t *testing.T) {
+	t.Parallel()
+
 	testWaitsForExposedTool(t, "read-file", "mcp__documents__read_file", mcp.ServerConfig{DisabledTools: []string{"read_file"}})
 }
 
@@ -134,6 +140,8 @@ func testWaitsForExposedTool(t *testing.T, raw, name string, cfg mcp.ServerConfi
 }
 
 func TestEmbedded_MCPScopedResourceUsesRawServer(t *testing.T) {
+	t.Parallel()
+
 	server := harnesstest.MCPServer(t)
 	for _, tools := range [][]string{{mcp.ReadResourceTool}, {mcp.ReadResourceTool, "mcp__a_b__echo"}} {
 		t.Run(strings.Join(tools, "-"), func(t *testing.T) {
@@ -161,6 +169,8 @@ func TestEmbedded_MCPScopedResourceUsesRawServer(t *testing.T) {
 }
 
 func TestEmbedded_MCPWaitsForCollision(t *testing.T) {
+	t.Parallel()
+
 	tools := mcp.Qualify([]mcp.Tool{{Server: "a-b", Tool: "echo"}, {Server: "a.b", Tool: "echo"}})
 	name := tools[1].Name
 	require.NotEqual(t, "mcp__a_b__echo", name)
@@ -188,6 +198,8 @@ func TestEmbedded_MCPWaitsForCollision(t *testing.T) {
 }
 
 func TestEmbedded_MCPWaitsForApprovalOnly(t *testing.T) {
+	t.Parallel()
+
 	const name = "mcp__documents__echo"
 	for _, approval := range []string{name, "mcp__documents", "mcp__documents__*"} {
 		t.Run(approval, func(t *testing.T) {

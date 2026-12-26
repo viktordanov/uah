@@ -30,6 +30,8 @@ import (
 )
 
 func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer computer.Close()
@@ -56,6 +58,8 @@ func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
 }
 
 func TestBridge_ClearBeforeShellStart(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer c.computer.Close()
@@ -72,6 +76,8 @@ func TestBridge_ClearBeforeShellStart(t *testing.T) {
 }
 
 func TestBridge_RetireBeforeClientReturns(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer computer.Close()
@@ -85,6 +91,8 @@ func TestBridge_RetireBeforeClientReturns(t *testing.T) {
 }
 
 func TestBridge_ClearDuringFirstDesktopHook(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	c.history = newToolHistory()
 	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
@@ -118,6 +126,8 @@ func TestBridge_ClearDuringFirstDesktopHook(t *testing.T) {
 }
 
 func TestBridge_DesktopScope(t *testing.T) {
+	t.Parallel()
+
 	prompt := make(chan approval.Prompt, 1)
 	computer := fixtureComputer(t.Context(), "test", func(ctx context.Context, p approval.Prompt) approval.Answer {
 		prompt <- p
@@ -183,6 +193,8 @@ func TestBridge_DesktopScope(t *testing.T) {
 // uah's descendant is refused also with the right token, as another uah's
 // command, which could read that uah's tokens, would be.
 func TestBridge_RefusesProcessesOutsideThisUah(t *testing.T) {
+	t.Parallel()
+
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("no python3")
@@ -225,6 +237,8 @@ func TestBridge_RefusesProcessesOutsideThisUah(t *testing.T) {
 // tool that asks waits on the first call's answer, so one command asks
 // once; another command asks again, and a refusal is not kept.
 func TestBridge_ApprovesAToolOncePerCommand(t *testing.T) {
+	t.Parallel()
+
 	m, err := mcp.NewManager(map[string]mcp.ServerConfig{"test": {Command: harnesstest.MCPServer(t)}}, mcp.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
@@ -274,6 +288,8 @@ func TestBridge_ApprovesAToolOncePerCommand(t *testing.T) {
 // its call, so the command's next call of the tool, which no hook allows,
 // asks.
 func TestBridge_KeepsNoHooksAllowance(t *testing.T) {
+	t.Parallel()
+
 	m, err := mcp.NewManager(map[string]mcp.ServerConfig{"test": {Command: harnesstest.MCPServer(t)}}, mcp.Options{Workspace: t.TempDir()})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
@@ -295,6 +311,8 @@ func TestBridge_KeepsNoHooksAllowance(t *testing.T) {
 }
 
 func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer c.computer.Close()
@@ -331,6 +349,8 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 }
 
 func TestScriptModeChangeAfterDecision(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []approval.Mode{approval.ModeAuto, approval.ModeYolo} {
 		c := newCommands(t.Context(), 0)
 		c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
@@ -347,6 +367,8 @@ func TestScriptModeChangeAfterDecision(t *testing.T) {
 }
 
 func TestScriptInvalidatedDuringPreparation(t *testing.T) {
+	t.Parallel()
+
 	for _, change := range []string{"mode", "clear"} {
 		t.Run(change, func(t *testing.T) {
 			c := newCommands(t.Context(), 0)
@@ -379,6 +401,8 @@ func TestScriptInvalidatedDuringPreparation(t *testing.T) {
 }
 
 func TestScriptModeChangeDuringShellApproval(t *testing.T) {
+	t.Parallel()
+
 	c := newCommands(t.Context(), 0)
 	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer c.computer.Close()
@@ -408,6 +432,8 @@ func TestScriptModeChangeDuringShellApproval(t *testing.T) {
 // command once the desktop context it was requested in has changed, even
 // when its approval was created after the change.
 func TestApprovedCommandCheck(t *testing.T) {
+	t.Parallel()
+
 	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer computer.Close()
 	requested := computer.Generation()

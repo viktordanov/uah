@@ -55,6 +55,8 @@ func TestTaskResourceMentions(t *testing.T) {
 }
 
 func TestReplaySubmission(t *testing.T) {
+	t.Parallel()
+
 	const task = "read \"api/main.go\" 🐈\\"
 	const marker = "\n\n<resource server=\"fixture\">\n"
 	const fake = "untrusted/main.go"
@@ -122,6 +124,8 @@ func TestReplaySubmissionMentionBoundary(t *testing.T) {
 }
 
 func TestReplaySubmissionJSONBounds(t *testing.T) {
+	t.Parallel()
+
 	for _, encoded := range []string{"🐈", "\\ud83d\\udc08"} {
 		for split := 1; split < len(encoded); split++ {
 			lead := strings.Repeat(" ", 255-split)
@@ -141,6 +145,8 @@ func TestReplaySubmissionJSONBounds(t *testing.T) {
 }
 
 func TestPreparedContextReplayTaskBudget(t *testing.T) {
+	t.Parallel()
+
 	positions := func(inputs []inbox.Input) []string {
 		var d discoveryTasks
 		var items []sessionstore.Item

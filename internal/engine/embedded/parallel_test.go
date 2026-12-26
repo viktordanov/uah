@@ -140,6 +140,8 @@ func TestEmbedded_ParallelAutoReviews(t *testing.T) {
 // response at once, in the TUI's queue, and that each answer reaches its
 // own call.
 func TestEmbedded_ParallelPrompts(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true}, touches("a.txt", "b.txt", "c.txt"))
 	e.run(t)
 
@@ -164,6 +166,8 @@ func TestEmbedded_ParallelPrompts(t *testing.T) {
 // the open prompts settles the others it covers, as it would one at a
 // time: the second prompt resolves as approved without an answer.
 func TestEmbedded_ParallelDontAskAgain(t *testing.T) {
+	t.Parallel()
+
 	e := newApprovalEnv(t, approvalOpts{interactive: true}, touches("x.txt", "x.txt"))
 	e.run(t)
 
@@ -221,6 +225,8 @@ func TestEmbedded_ParallelPreToolUseHooks(t *testing.T) {
 // the reviews in progress at once: the coordinator waits for them before it
 // reads the stop, and they would otherwise run to their timeout.
 func TestEmbedded_InterruptStopsParallelReviews(t *testing.T) {
+	t.Parallel()
+
 	never := make(chan struct{})
 	t.Cleanup(func() { close(never) })
 	e := newApprovalEnv(t, approvalOpts{interactive: true, mode: approval.ModeAuto}, touches("a.txt", "b.txt", "c.txt"))

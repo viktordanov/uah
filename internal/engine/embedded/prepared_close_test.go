@@ -25,6 +25,8 @@ import (
 // reached the engine. A close in that interval must carry the clear to
 // the next run, together with any steer waiting behind it.
 func TestPreparedContextCloseDuringClear(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"alone", "with steer"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
@@ -154,6 +156,8 @@ func legacyClear(t *testing.T, pending, journal []byte) ([]byte, []byte) {
 // Its interrupted turn still needs an answer. A new idle clear, even
 // one closed before the next run, supersedes that boundary.
 func TestPreparedContextCloseAfterClearMarker(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"alone", "queued steer", "prior clear", "twice", "legacy", "fresh clear", "fresh clear reopened"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
@@ -266,6 +270,8 @@ func TestPreparedContextCloseAfterClearMarker(t *testing.T) {
 // the session has observed CompactionStarted or not, that task survives
 // while an unanswered task from before the idle clear stays discarded.
 func TestPreparedContextInterruptedIdleClear(t *testing.T) {
+	t.Parallel()
+
 	for _, stage := range []string{"before start", "after start", "legacy", "committed", "superseded live clear", "superseded live clear after start"} {
 		t.Run(stage, func(t *testing.T) {
 			response := make(chan struct{})
@@ -344,6 +350,8 @@ func TestPreparedContextInterruptedIdleClear(t *testing.T) {
 // A failed append cannot release a request containing pre-clear messages.
 // The next run must still apply the clear, including after a reopen.
 func TestPreparedContextClearSaveFailure(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"live", "reopen", "preparation disabled"} {
 		t.Run(kind, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -417,6 +425,8 @@ func TestPreparedContextClearSaveFailure(t *testing.T) {
 }
 
 func TestPreparedContextClearBeforeFirstSubmit(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "second"})
 	cfg := preparedConfig(e)
 	cfg.ContextPreparation = false
@@ -440,6 +450,8 @@ func TestPreparedContextClearBeforeFirstSubmit(t *testing.T) {
 // updated. The next open must preserve every task since the clear, even
 // when the caller has changed its preparation setting in the meantime.
 func TestClearLostAcknowledgement(t *testing.T) {
+	t.Parallel()
+
 	for _, stage := range []string{"idle", "before first task", "enable preparation", "new request"} {
 		t.Run(stage, func(t *testing.T) {
 			ok := fakellm.Reply{Text: "ok"}
@@ -502,6 +514,8 @@ func TestClearLostAcknowledgement(t *testing.T) {
 // An idle clear discards the previous run's unanswered tasks. The
 // next task remains pending even if the clear itself needs recovery.
 func TestIdleClearInterruptedTaskWithoutPreparation(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"first task", "prior answer", "retry", "retry with preparation"} {
 		t.Run(kind, func(t *testing.T) {
 			gate := make(chan struct{})

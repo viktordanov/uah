@@ -28,8 +28,7 @@ func WatchCheckpointRestores(t *testing.T, workspace string) func() []bool {
 		hits = append(hits, hit)
 		mu.Unlock()
 	}
-	onStart.Store(&hook)
-	t.Cleanup(func() { onStart.Store(nil) })
+	t.Cleanup(addStart(hook))
 	return func() []bool { mu.Lock(); defer mu.Unlock(); return append([]bool(nil), hits...) }
 }
 

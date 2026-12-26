@@ -14,6 +14,8 @@ import (
 )
 
 func TestPreparedSummaryRequiresAnExactPrefix(t *testing.T) {
+	t.Parallel()
+
 	sw, err := newSwitcher("gpt-6-astra", variant{}, 1, func(variant) (Client, error) { return reasoningClient{}, nil })
 	require.NoError(t, err)
 	c := &compactor{next: sw, log: compaction.OpenLog(t.TempDir(), "probe"), window: 10000, settings: compaction.Settings{Percent: 90}}
@@ -78,6 +80,8 @@ func TestPreparedSummaryRequiresAnExactPrefix(t *testing.T) {
 }
 
 func TestBackgroundSummaryWithdrawnBeforeClear(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(t.Context())
 	bg := &backgroundSummary{done: make(chan struct{}), cancel: cancel}
 	c := &compactor{background: bg}
@@ -92,6 +96,8 @@ func TestBackgroundSummaryWithdrawnBeforeClear(t *testing.T) {
 }
 
 func TestBackgroundSummarySkipsRestoredAndUnfinishedHistory(t *testing.T) {
+	t.Parallel()
+
 	c := &compactor{responded: true, settings: compaction.Settings{Background: true, Percent: 90}, window: 10000}
 	c.anchor = &resumeAnchor{}
 	c.prepareLocked(llm.Request{}, llm.RequestOptions{}, toolBoundary{}, 8000)

@@ -103,6 +103,8 @@ func (e *patchEnv) answer(t *testing.T, a approval.Answer) session.ApprovalReque
 }
 
 func TestPatch_InTheWorkspaceApplies(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite}, func(ws, _ string) []fakellm.Reply {
 		require.NoError(t, os.WriteFile(filepath.Join(ws, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644))
 
@@ -134,6 +136,8 @@ func TestPatch_InTheWorkspaceApplies(t *testing.T) {
 }
 
 func TestPatch_OutsideTheWorkspaceAsks(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, interactive: true}, func(_, outside string) []fakellm.Reply {
 		return applyPatch("*** Add File: " + filepath.Join(outside, "x.txt") + "\n+hi")
 	})
@@ -148,6 +152,8 @@ func TestPatch_OutsideTheWorkspaceAsks(t *testing.T) {
 }
 
 func TestPatch_ReadOnlyAsks(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.ReadOnly, interactive: true}, func(string, string) []fakellm.Reply {
 		return applyPatch("*** Add File: a.txt\n+hi")
 	})
@@ -159,6 +165,8 @@ func TestPatch_ReadOnlyAsks(t *testing.T) {
 }
 
 func TestPatch_ProtectedPathAsks(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, interactive: true}, func(string, string) []fakellm.Reply {
 		return applyPatch("*** Add File: .git/hooks/pre-commit\n+evil")
 	})
@@ -169,6 +177,8 @@ func TestPatch_ProtectedPathAsks(t *testing.T) {
 }
 
 func TestPatch_DeclineReturnsAnError(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite, interactive: true}, func(_, outside string) []fakellm.Reply {
 		return applyPatch("*** Add File: " + filepath.Join(outside, "x.txt") + "\n+hi")
 	})
@@ -181,6 +191,8 @@ func TestPatch_DeclineReturnsAnError(t *testing.T) {
 }
 
 func TestPatch_HeadlessOutsideIsDenied(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite}, func(_, outside string) []fakellm.Reply {
 		return applyPatch("*** Add File: " + filepath.Join(outside, "x.txt") + "\n+hi")
 	})
@@ -191,6 +203,8 @@ func TestPatch_HeadlessOutsideIsDenied(t *testing.T) {
 }
 
 func TestPatch_FullAccessAppliesEverything(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.FullAccess}, func(_, outside string) []fakellm.Reply {
 		return applyPatch("*** Add File: " + filepath.Join(outside, "x.txt") + "\n+hi")
 	})
@@ -200,6 +214,8 @@ func TestPatch_FullAccessAppliesEverything(t *testing.T) {
 }
 
 func TestPatch_VerificationFails(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite}, func(string, string) []fakellm.Reply {
 		return applyPatch("*** Update File: missing.txt\n@@\n-a\n+b")
 	})
@@ -209,6 +225,8 @@ func TestPatch_VerificationFails(t *testing.T) {
 }
 
 func TestPatch_Hooks(t *testing.T) {
+	t.Parallel()
+
 	log := filepath.Join(t.TempDir(), "hook.log")
 	e := newPatchEnv(t, patchOpts{
 		mode: sandbox.WorkspaceWrite, interactive: true,
@@ -257,6 +275,8 @@ func count(all []core.Event, what func(core.Event) bool) int {
 // without asking, and a switch to read only makes the next workspace
 // write ask.
 func TestPatch_FollowsTheMode(t *testing.T) {
+	t.Parallel()
+
 	allow := fakellm.Reply{Text: `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"The user asked for it."}`}
 	var e *approvalEnv
 	e = newApprovalEnv(t, approvalOpts{interactive: true, mode: approval.ModeAuto}, func(outside string) []fakellm.Reply {
@@ -316,6 +336,8 @@ func TestPatch_SymlinkSwappedAfterApprovalFails(t *testing.T) {
 // asking: inside the workspace, and in full access (yolo), also when the
 // forbidden path is not the patch's first.
 func TestPatch_ForbidRuleRefusesInEveryMode(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []sandbox.Mode{sandbox.WorkspaceWrite, sandbox.FullAccess} {
 		t.Run(string(mode)+"/any patch", func(t *testing.T) {
 			e := newPatchEnv(t, patchOpts{mode: mode, rules: func(string) []rules.Rule {

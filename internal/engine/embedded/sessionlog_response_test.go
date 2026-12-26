@@ -13,6 +13,8 @@ import (
 // A pipe accepts the small response record but cannot fsync it. Hooks
 // can cause external effects as soon as the first observer is notified.
 func TestLogStoreBlocksToolObserversOnResponseSyncFailure(t *testing.T) {
+	t.Parallel()
+
 	reader, writer, err := os.Pipe()
 	require.NoError(t, err)
 	defer reader.Close()
@@ -40,6 +42,8 @@ func TestLogStoreBlocksToolObserversOnResponseSyncFailure(t *testing.T) {
 // cache before the observers start them; without calls, or without hooks,
 // a sync suffices.
 func TestLogStoreFlushesResponsesWithCallsForHooks(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name        string
 		hooks, call bool

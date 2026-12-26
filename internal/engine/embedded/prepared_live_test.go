@@ -20,6 +20,8 @@ import (
 // answer or trigger a new one. The next tool result sees the change,
 // and the next submit records just one durable correction.
 func TestPreparedContextLiveMode(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Commands: []string{"echo live"}, Gate: gate}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "again"})
 	cfg := preparedConfig(e)
@@ -48,6 +50,8 @@ func TestPreparedContextLiveMode(t *testing.T) {
 // Count the shell probe at the start of preparation. Subsequent tool
 // results should reuse the rendered sandbox module, including its check.
 func TestPreparedContextLiveModeReuse(t *testing.T) {
+	t.Parallel()
+
 	var gates [4]chan struct{}
 	var release [4]func()
 	var replies []fakellm.Reply
@@ -119,6 +123,8 @@ func TestPreparedContextLiveModeReuse(t *testing.T) {
 // A live clear can complete without opening another run. Its fresh
 // baseline must also survive the next open of the same session.
 func TestPreparedContextLiveClearAtEnd(t *testing.T) {
+	t.Parallel()
+
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			gate := make(chan struct{})
@@ -154,6 +160,8 @@ func TestPreparedContextLiveClearAtEnd(t *testing.T) {
 }
 
 func TestPreparedContextLiveClear(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Commands: []string{"echo live"}, Gate: gate}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "again"})
 	gitIn(t, e.Workspace, "init", "-q", "-b", "before")
@@ -184,6 +192,8 @@ func TestPreparedContextLiveClear(t *testing.T) {
 }
 
 func TestPreparedContextFullHistoryNewPath(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"}, fakellm.Reply{Text: "five"})
 	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
 	for group := range 4 {
@@ -205,6 +215,8 @@ func TestPreparedContextFullHistoryNewPath(t *testing.T) {
 }
 
 func TestPreparedContextNewAncestor(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	ruleFile(t, e.Workspace, "api/db/AGENTS.md", "existing leaf")
 	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
@@ -219,6 +231,8 @@ func TestPreparedContextNewAncestor(t *testing.T) {
 }
 
 func TestPreparedContextKeepFullRules(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
 	ruleFile(t, e.Workspace, "aaa/AGENTS.md", "abcdefghij")
 	ruleFile(t, e.Workspace, "bbb/AGENTS.md", "other rule")
@@ -237,6 +251,8 @@ func TestPreparedContextKeepFullRules(t *testing.T) {
 }
 
 func TestPreparedContextEmptyScope(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	ruleFile(t, e.Workspace, "api/main.go", "package api")
 	cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)
@@ -256,6 +272,8 @@ func TestPreparedContextEmptyScope(t *testing.T) {
 }
 
 func TestPreparedContextDeepHistory(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"}, fakellm.Reply{Text: "five"})
 	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
 	var paths []string
@@ -282,6 +300,8 @@ func TestPreparedContextDeepHistory(t *testing.T) {
 }
 
 func TestPreparedContextNoRuleChurn(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
 	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
 	for _, name := range []string{"a", "b", "c"} {

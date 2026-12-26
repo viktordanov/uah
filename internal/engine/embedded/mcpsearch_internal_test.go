@@ -17,6 +17,8 @@ import (
 )
 
 func TestToolSearchRankingAndLimit(t *testing.T) {
+	t.Parallel()
+
 	items := benchmarkMCPTools(16)
 	for i := 1; i < len(items); i++ {
 		items[i].Deferred = true
@@ -35,6 +37,8 @@ func TestToolSearchRankingAndLimit(t *testing.T) {
 }
 
 func TestToolSearchStoresOnlyIdentities(t *testing.T) {
+	t.Parallel()
+
 	snapshot := func(server, raw string) *toolSearch {
 		return &toolSearch{tools: newRunTools(mcp.Qualify([]mcp.Tool{{
 			Server: server, Tool: raw, Deferred: true, Description: "current description",
@@ -75,6 +79,8 @@ func TestToolSearchStoresOnlyIdentities(t *testing.T) {
 }
 
 func TestToolSearchInvalidCalls(t *testing.T) {
+	t.Parallel()
+
 	ctx := &testOperationContext{}
 	active := searchTranslator{&toolSearch{}}
 	for _, args := range []string{"{", `{"query":"  "}`, `{"query":"x","limit":0}`, `{"query":"` + strings.Repeat("x", 1025) + `"}`} {
@@ -88,6 +94,8 @@ func TestToolSearchInvalidCalls(t *testing.T) {
 }
 
 func TestToolSearchSwitchAndEstimate(t *testing.T) {
+	t.Parallel()
+
 	items := benchmarkMCPTools(12)
 	for i := 1; i < len(items); i++ {
 		items[i].Deferred = true
@@ -120,6 +128,8 @@ func TestToolSearchSwitchAndEstimate(t *testing.T) {
 }
 
 func TestToolSearchRechecksTheStartingModel(t *testing.T) {
+	t.Parallel()
+
 	const model = "gpt-6.2-sol"
 	m := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{
 		Models: []models.Model{{ID: model, SearchTool: new(false)}},
@@ -138,6 +148,8 @@ func TestToolSearchRechecksTheStartingModel(t *testing.T) {
 }
 
 func TestToolSearchSwitchRecountsTheRequest(t *testing.T) {
+	t.Parallel()
+
 	items := benchmarkMCPTools(512)
 	for i := range items {
 		items[i].Deferred = true
@@ -171,6 +183,8 @@ func TestToolSearchSwitchRecountsTheRequest(t *testing.T) {
 }
 
 func TestToolSearchResumeRecountsDirectDefinitions(t *testing.T) {
+	t.Parallel()
+
 	// Search was offered before the restart, but never called. Starting on
 	// an unsupported model offers every definition and creates no discovery.
 	c := &compactor{

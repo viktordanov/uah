@@ -68,6 +68,8 @@ func searchedTools(t *testing.T, req fakellm.Request) []string {
 }
 
 func TestEmbedded_CodexContinuesAfterMCPDiscovery(t *testing.T) {
+	t.Parallel()
+
 	c := newCodexLogin(t, accessToken(time.Now().Add(time.Hour), 1), discoveryReply("echo"),
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__docs__echo", `{"text":"found"}`)}},
 		fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "again"})
@@ -97,6 +99,8 @@ func TestEmbedded_CodexContinuesAfterMCPDiscovery(t *testing.T) {
 }
 
 func TestEmbedded_MCPDiscoveryThenApproval(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, discoveryReply("echo"),
 		fakellm.Reply{Calls: []fakellm.Call{call("mcp__docs__echo", `{"text":"before"}`)}},
 		fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})
@@ -165,6 +169,8 @@ func discoveryTurn(t *testing.T, s *session.Session) {
 }
 
 func TestEmbedded_MCPDiscoveryDoesNotWidenTools(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, discoveryReply("crash"), fakellm.Reply{Text: "done"})
 	m := discoveryManager(t, e, mcp.ServerConfig{})
 	discoveryTurn(t, discoverySession(t, e, m, "", "mcp__docs__crash"))
@@ -174,6 +180,8 @@ func TestEmbedded_MCPDiscoveryDoesNotWidenTools(t *testing.T) {
 }
 
 func TestEmbedded_MCPDiscoveryResumeAfterPolicyChange(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, discoveryReply("echo"), fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})
 	m := discoveryManager(t, e, mcp.ServerConfig{})
 	s := discoverySession(t, e, m, "")
@@ -192,6 +200,8 @@ func TestEmbedded_MCPDiscoveryResumeAfterPolicyChange(t *testing.T) {
 }
 
 func TestEmbedded_MCPDiscoveryPayload(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "direct"}, discoveryReply("tool_0511"), fakellm.Reply{Text: "found"})
 	cfg := mcp.ServerConfig{Env: map[string]string{"MCPSERVER_EXTRA_TOOLS": "512"}}
 	direct := discoverySession(t, e, discoveryManager(t, e, cfg), "", "tool_search")
@@ -221,6 +231,8 @@ func TestEmbedded_MCPDiscoveryPayload(t *testing.T) {
 }
 
 func TestEmbedded_MCPDiscoveryEagerFallback(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct{ model, prompt string }{
 		{"gpt-test", "repeat this"},
 		{"gpt-6.2-sol", "please use mcp__docs__echo"},

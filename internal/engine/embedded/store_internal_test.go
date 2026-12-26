@@ -17,6 +17,8 @@ import (
 // file with the items it writes before the first page; once it has served
 // a page, an item it writes sends later reads to the file.
 func TestLogStore_PagesAsTheFile(t *testing.T) {
+	t.Parallel()
+
 	const id = "a5ad5bba-0726-41cd-bf5d-1d5d4f7b12c6"
 	dir := t.TempDir()
 	b, err := os.ReadFile(filepath.Join("..", "..", "compaction", "evalrun", "testdata", "sessions", id+".session.jsonl"))

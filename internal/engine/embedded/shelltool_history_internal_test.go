@@ -53,6 +53,8 @@ func completedShellJob(t *testing.T, jobs *shellJobs, id string, plan shellPlan)
 }
 
 func TestShellHandleBoundedWait(t *testing.T) {
+	t.Parallel()
+
 	var s shells
 	t.Cleanup(s.close)
 	dir := t.TempDir()
@@ -97,6 +99,8 @@ func TestShellHandleBoundedWait(t *testing.T) {
 }
 
 func TestShellHandleNonTerminal(t *testing.T) {
+	t.Parallel()
+
 	var s shells
 	t.Cleanup(s.close)
 	dir := t.TempDir()
@@ -114,6 +118,8 @@ func TestShellHandleNonTerminal(t *testing.T) {
 }
 
 func TestShellHandleWholeExitsBeforeDiagnostics(t *testing.T) {
+	t.Parallel()
+
 	end := engine.ShellEnd{State: engine.ShellExited, Command: "build", Log: "/log", ExitCode: new(1), Tail: strings.Repeat("\x01", 2000)}
 	var ends []engine.ShellEnd
 	for i := range 500 {
@@ -176,6 +182,8 @@ func replayShellResults(launch, wait operation.RemoteJobState) []compaction.Outc
 }
 
 func TestShellHandleLegacyReplay(t *testing.T) {
+	t.Parallel()
+
 	start := shellPlan{Op: shellOpStart, CallID: "start", Shell: "/bin/sh", Command: "build"}
 	launch := savedShellResult(t, start, shellHandle{ID: "shell-1", Log: "/log"})
 	wait := shellPlan{Op: shellOpWait, IDs: []string{"shell-1", "shell-2", "shell-1", "shell-3", "shell-2"}}
@@ -200,6 +208,8 @@ func TestShellHandleLegacyReplay(t *testing.T) {
 }
 
 func TestShellHandleRejectsCorruptLinks(t *testing.T) {
+	t.Parallel()
+
 	start := shellPlan{Op: shellOpStart, CallID: "start", Shell: "/bin/sh", Command: "build"}
 	handle := shellHandle{ID: "shell-1", Log: "/log"}
 	launch := savedShellResult(t, start, handle)
@@ -255,6 +265,8 @@ func TestShellHandleRejectsCorruptLinks(t *testing.T) {
 }
 
 func TestShellHandleReusedLaunch(t *testing.T) {
+	t.Parallel()
+
 	h := newToolHistory()
 	handle := shellHandle{ID: "shell-1", Log: "/log"}
 	start := func(seq uint64, job string) {

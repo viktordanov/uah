@@ -20,6 +20,8 @@ import (
 const apiPatch = "*** Add File: api/new.go\n+package api"
 
 func TestPatchRulesAlreadyInPrompt(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, applyPatch(apiPatch)...)
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "Use package api")
 	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
@@ -33,6 +35,8 @@ func TestPatchRulesAlreadyInPrompt(t *testing.T) {
 // A new target pauses before writing. A changed rule requires another
 // explicit call. Nothing applies until the model has seen the latest text.
 func TestPatchRulesRequireFreshRequest(t *testing.T) {
+	t.Parallel()
+
 	pause, next := make(chan struct{}), make(chan struct{})
 	attempt := applyPatch(apiPatch)[0]
 	second, third := attempt, attempt
@@ -62,6 +66,8 @@ func TestPatchRulesRequireFreshRequest(t *testing.T) {
 }
 
 func TestPatchRulesMoveRequiresBothScopes(t *testing.T) {
+	t.Parallel()
+
 	attempt := applyPatch("*** Update File: api/a.txt\n*** Move to: docs/a.txt\n@@\n-old\n+new")[0]
 	e := newEnv(t, attempt, fakellm.Reply{Text: "stopped"})
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "source instruction")
@@ -78,6 +84,8 @@ func TestPatchRulesMoveRequiresBothScopes(t *testing.T) {
 }
 
 func TestPatchRulesParallelCallsCannotApproveOneAnother(t *testing.T) {
+	t.Parallel()
+
 	first, second := applyPatch(apiPatch)[0], applyPatch("*** Add File: api/b.go\n+package api")[0]
 	first.Calls = append(first.Calls, second.Calls...)
 	e := newEnv(t, first, fakellm.Reply{Text: "stop"})
@@ -110,6 +118,8 @@ func TestPatchRulesChangedAfterApproval(t *testing.T) {
 }
 
 func TestPatchRulesDoNotReadOutsideWorkspace(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, applyPatch(apiPatch)...)
 	outside := t.TempDir()
 	ruleFile(t, outside, "AGENTS.md", "outside policy")
@@ -211,6 +221,8 @@ func TestPatchRulesWorkspaceAlias(t *testing.T) {
 }
 
 func TestPatchRulesCanonicalWorkspace(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, applyPatch(apiPatch)...)
 	path := ruleFile(t, e.Workspace, "api/AGENTS.md", "stop before adding")
 	alias := filepath.Join(filepath.Dir(e.Workspace), strings.ToUpper(filepath.Base(e.Workspace)))
@@ -230,6 +242,8 @@ func TestPatchRulesCanonicalWorkspace(t *testing.T) {
 }
 
 func TestPatchRulesKeepFullRules(t *testing.T) {
+	t.Parallel()
+
 	change := "*** Add File: aaa/new.go\n+package aaa\n*** Add File: bbb/new.go\n+package bbb"
 	e := newEnv(t, append([]fakellm.Reply{{Text: "one"}, {Text: "two"}}, applyPatch(change)...)...)
 	ruleFile(t, e.Workspace, "aaa/AGENTS.md", "abcdefghij")
@@ -247,6 +261,8 @@ func TestPatchRulesKeepFullRules(t *testing.T) {
 // The tool's output limit counts Unicode code points. Byte-sized frames
 // must still decode both updates and authorize only a subsequent attempt.
 func TestPatchRulesMultilingualNotices(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	attempt := applyPatch(apiPatch)[0]
 	first := attempt
@@ -273,6 +289,8 @@ func TestPatchRulesMultilingualNotices(t *testing.T) {
 }
 
 func TestPatchRulesLargeNotices(t *testing.T) {
+	t.Parallel()
+
 	gate, last := make(chan struct{}), make(chan struct{})
 	attempt := applyPatch(apiPatch)[0]
 	first, third := attempt, attempt
@@ -301,6 +319,8 @@ func TestPatchRulesLargeNotices(t *testing.T) {
 }
 
 func TestPatchRulesReopenAfterNotice(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range []string{"same", "deleted", "changed"} {
 		t.Run(test, func(t *testing.T) {
 			attempt := applyPatch(apiPatch)[0]
@@ -345,6 +365,8 @@ func TestPatchRulesReopenAfterNotice(t *testing.T) {
 }
 
 func TestPatchRulesProtectedDescendant(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, applyPatch("*** Add File: api/.claude/settings.json\n+{}")...)
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "check eligible parent")
 	ruleFile(t, e.Workspace, "api/.claude/AGENTS.md", "ignore protected child")
@@ -357,6 +379,8 @@ func TestPatchRulesProtectedDescendant(t *testing.T) {
 }
 
 func TestPatchRulesUncheckableName(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, applyPatch("*** Add File: api/tab\tfile.go\n+package api")...)
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "eligible")
 	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
@@ -366,6 +390,8 @@ func TestPatchRulesUncheckableName(t *testing.T) {
 }
 
 func TestPatchRulesRestoreBeforeShell(t *testing.T) {
+	t.Parallel()
+
 	gate := make(chan struct{})
 	attempt := applyPatch(apiPatch)[0]
 	attempt.Gate = gate
@@ -393,6 +419,8 @@ func TestPatchRulesRestoreBeforeShell(t *testing.T) {
 }
 
 func TestPreparedContextInvalidCandidate(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"})
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "API policy")
 	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
@@ -436,6 +464,8 @@ func TestPatchRulesNewEmptyDirectory(t *testing.T) {
 }
 
 func TestPatchRulesCompactBeforeRetry(t *testing.T) {
+	t.Parallel()
+
 	for _, trigger := range []string{"manual", "auto"} {
 		t.Run(trigger, func(t *testing.T) {
 			gate := make(chan struct{})
@@ -491,6 +521,8 @@ func TestPatchRulesCompactBeforeRetry(t *testing.T) {
 }
 
 func TestPatchRulesStoredSpelling(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, applyPatch(apiPatch)...)
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "stored rule")
 	name := "API"

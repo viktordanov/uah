@@ -64,6 +64,8 @@ func patchTool(t *testing.T, req fakellm.Request) map[string]any {
 // grammar; the model's raw patch applies, shows as an edit of its files with
 // its diff, and goes back to the model as a custom tool call and its output.
 func TestPatch_IsCodexsCustomTool(t *testing.T) {
+	t.Parallel()
+
 	raw := "*** Begin Patch\n*** Add File: b.txt\n+say \"new\"\n*** End Patch\n"
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite}, func(string, string) []fakellm.Reply {
 		return applyPatch("*** Add File: b.txt\n+say \"new\"")
@@ -110,6 +112,8 @@ func TestPatch_IsCodexsCustomTool(t *testing.T) {
 // TestPatch_InvalidPatch: an input that is not a patch gets the parser's
 // message.
 func TestPatch_InvalidPatch(t *testing.T) {
+	t.Parallel()
+
 	e := newPatchEnv(t, patchOpts{mode: sandbox.WorkspaceWrite}, func(string, string) []fakellm.Reply {
 		return []fakellm.Reply{{Calls: []fakellm.Call{{Name: "apply_patch", Args: "*** Add File: a.txt\n+x", Custom: true}}}, {Text: "done"}}
 	})
@@ -122,6 +126,8 @@ func TestPatch_InvalidPatch(t *testing.T) {
 // TestPatch_HookUpdatesThePatch: PreToolUse and PostToolUse hooks see
 // Codex's {"command": patch}, and a hook's updatedInput replaces it.
 func TestPatch_HookUpdatesThePatch(t *testing.T) {
+	t.Parallel()
+
 	log := filepath.Join(t.TempDir(), "hook.log")
 	update := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"*** Begin Patch\n*** Add File: hooked.txt\n+from the hook\n*** End Patch"}}}`
 	e := newPatchEnv(t, patchOpts{
@@ -150,6 +156,8 @@ func TestPatch_HookUpdatesThePatch(t *testing.T) {
 // workspace (a PermissionRequest hook here, the auto-reviewer in auto mode)
 // sees Codex's {"command": patch}.
 func TestPatch_ApproverSeesThePatch(t *testing.T) {
+	t.Parallel()
+
 	log := filepath.Join(t.TempDir(), "permission.log")
 	e := newPatchEnv(t, patchOpts{
 		mode: sandbox.WorkspaceWrite, interactive: true,
@@ -175,6 +183,8 @@ func TestPatch_ApproverSeesThePatch(t *testing.T) {
 // in "input" and its output, which the Responses API takes for a tool the
 // request no longer declares, as Codex sends its history.
 func TestPatch_ResumesFunctionCalls(t *testing.T) {
+	t.Parallel()
+
 	old := "*** Begin Patch\n*** Add File: a.txt\n+old\n*** End Patch"
 	args, err := json.Marshal(map[string]string{"input": old})
 	require.NoError(t, err)

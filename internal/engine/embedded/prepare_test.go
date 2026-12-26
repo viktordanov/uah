@@ -94,6 +94,8 @@ func TestContextPreparation(t *testing.T) {
 // TestContextPreparation_Sandbox: a session in a read-only sandbox is told
 // so, with its private $TMPDIR, and the shell and OS it runs in.
 func TestContextPreparation_Sandbox(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"})
 	policy := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: e.Workspace}
 	if _, err := policy.Wrap([]string{"/bin/sh"}); err != nil {
@@ -125,6 +127,8 @@ func TestContextPreparation_Sandbox(t *testing.T) {
 // with the note naming its own $TMPDIR, after the copied items, and a
 // later run does not repeat it.
 func TestContextPreparation_ForkNoteSurvivesANewEngine(t *testing.T) {
+	t.Parallel()
+
 	t.Run("preparation on", func(t *testing.T) { checkForkNote(t, true) })
 	t.Run("preparation off", func(t *testing.T) { checkForkNote(t, false) })
 }

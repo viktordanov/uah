@@ -27,6 +27,8 @@ func disabledModules(t *testing.T) string {
 }
 
 func TestPreparedContextEmptyReplay(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
 	cfg := preparedConfig(e)
 	cfg.ContextModules.UserDir = disabledModules(t)
@@ -60,6 +62,8 @@ func TestPreparedContextEmptyReplay(t *testing.T) {
 }
 
 func TestPreparedContextEmptyClear(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	cfg := preparedConfig(e)
 	settings := e.settings().WithMode(approval.ModeWorkspace)
@@ -84,6 +88,8 @@ func TestPreparedContextEmptyClear(t *testing.T) {
 }
 
 func TestPreparedContextEmptyNoInstructions(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"})
 	cfg := preparedConfig(e)
 	cfg.ContextModules.UserDir = disabledModules(t)

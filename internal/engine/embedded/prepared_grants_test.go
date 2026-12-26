@@ -21,6 +21,8 @@ import (
 // policy without touching the permission mode. Hold real tool results so
 // the grant changes at a known request, including after a fresh baseline.
 func TestPreparedContextLiveGrant(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	for _, revoke := range []string{"same turn", "next task", "after clear"} {
 		t.Run(revoke, func(t *testing.T) {
@@ -104,6 +106,8 @@ func TestPreparedContextLiveGrant(t *testing.T) {
 // A configured path can enter or leave a read-only tree during a run
 // without changing the mode, grant revision or configuration string.
 func TestPreparedContextEffectiveRoots(t *testing.T) {
+	t.Parallel()
+
 	skipWithoutSandbox(t)
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })

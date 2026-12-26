@@ -22,6 +22,8 @@ import (
 )
 
 func TestPreparedContextLiveClearTask(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"unchanged", "updated", "removed", "created on resume", "unreadable", "unreadable alias", "unreadable then removed", "rewind"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
@@ -124,6 +126,8 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 }
 
 func TestPreparedContextAliasHeading(t *testing.T) {
+	t.Parallel()
+
 	for _, heading := range []string{"single", "workspace", "project"} {
 		t.Run(heading, func(t *testing.T) { checkAliasHeading(t, heading) })
 	}
@@ -169,6 +173,8 @@ func checkAliasHeading(t *testing.T, heading string) {
 }
 
 func TestPreparedContextReplayedHost(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	cfg := preparedConfig(e)
 	file := ruleFile(t, e.Workspace, "AGENTS.md", "initial project")
@@ -200,6 +206,8 @@ func TestPreparedContextReplayedHost(t *testing.T) {
 // The coordinator has logged the new run's task and built its request,
 // but no provider has seen it. Let a clear replace the pending summary.
 func TestPreparedContextStartupClear(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"unchanged", "updated", "created on resume", "second steer"} {
 		t.Run(action, func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
@@ -277,6 +285,8 @@ func TestPreparedContextStartupClear(t *testing.T) {
 // An accepted steer cancels an active request. Its own text need not
 // repeat the path from the startup task that still needs a response.
 func TestPreparedContextStartupCanceled(t *testing.T) {
+	t.Parallel()
+
 	response := make(chan struct{})
 	defer close(response)
 	e := newEnv(t, fakellm.Reply{Text: "superseded", Gate: response}, fakellm.Reply{Text: "done"})
@@ -314,6 +324,8 @@ func TestPreparedContextStartupCanceled(t *testing.T) {
 // A clear alone lets an active provider finish. If a steer subsequently
 // cancels it, the replacement request owes the original task an answer.
 func TestPreparedContextClearThenCancel(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"updated", "unreadable", "created on resume", "answered"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})
