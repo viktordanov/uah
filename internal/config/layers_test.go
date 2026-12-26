@@ -297,3 +297,34 @@ func TestConfigLayers_SubagentQuestions(t *testing.T) {
 		})
 	}
 }
+
+// TestLayersWithoutHalfWrittenFiles reads config.d while a layer in it is
+// edited, as another uah does with uah mcp approve: the file the edit writes
+// before it takes the layer's place is no layer.
+func TestLayersWithoutHalfWrittenFiles(t *testing.T) {
+	user, ws := layerHome(t)
+	layer := filepath.Join(config.LayerDir(), "host.toml")
+	write(t, layer, "model = \"m\"\n")
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		for i := 0; i < 200 && err == nil; i++ {
+			err = config.SetValue(layer, "auto_compact_percent", 1+i%99)
+		}
+		done <- err
+	}()
+	for {
+		l, err := config.LoadLayers(user, ws)
+		require.NoError(t, err)
+		for _, file := range l.Files() { // none on btrfs at times: a listing can miss a file being replaced
+			require.Equal(t, layer, file)
+		}
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+
+			return
+		default:
+		}
+	}
+}

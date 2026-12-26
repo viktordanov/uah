@@ -59,7 +59,7 @@ func Write(path string, data []byte, mode fs.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("failed to create %s: %w", dir, err)
 	}
-	tmp, err := os.CreateTemp(dir, ".config-*.toml")
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp") // not .toml: config.d's every *.toml is a layer
 	if err != nil {
 		return fmt.Errorf("failed to write %s: %w", path, err)
 	}
