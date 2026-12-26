@@ -6,8 +6,8 @@ usage: scripts/ci-wait [REVISION] [WORKFLOW ...]
 REVISION defaults to HEAD, the workflows to CI and Memoria documentation.
 Run it in the background and go on working. It reads the runs that pushes
 started, on every branch or tag that has the commit. It exits 0 when every
-workflow passed, 1 at the first that did not, and 2 when it cannot tell: for
-an unknown revision, or after 40 minutes.
+workflow passed, all of them on one branch or tag, 1 at the first that did
+not, and 2 when it cannot tell: for an unknown revision, or after 40 minutes.
 """
 
 import json
@@ -43,7 +43,8 @@ while time.monotonic() - started < 40 * 60:
     except subprocess.CalledProcessError as error:  # a lost connection: ask again
         problem = error.stderr.strip()
     runs = [run for (name, _), run in latest.items() if name in workflows]
-    missing = set(workflows) - {name for name, _ in latest}
+    # One push must have started them all: another branch's do not count.
+    missing = min((set(workflows) - {name for name, on in latest if on == branch} for _, branch in latest), key=len, default=set(workflows))
     for run in runs:
         if run["status"] == "completed" and run["conclusion"] != "success":
             print(f"{run['workflowName']} ended with {run['conclusion']} on {commit[:8]} ({run['headBranch']}): {run['url']}")
