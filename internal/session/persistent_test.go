@@ -111,7 +111,7 @@ func TestPersistent_LiveChange(t *testing.T) {
 // TestPersistent_Renewal: a run that outlasts the refresh interval gets a
 // renewed deadline, again each interval, and none after it ends.
 func TestPersistent_Renewal(t *testing.T) {
-	h := openModes(t, fakeCaps{LiveInput: true}, session.Options{Persistent: fakeModes{refresh: 20 * time.Millisecond}})
+	h := openModes(t, fakeCaps{LiveInput: true}, session.Options{Persistent: fakeModes{refresh: 100 * time.Millisecond}})
 	run := h.runWith("work")
 	h.until(func(e core.Event) bool {
 		m, ok := e.(core.DeveloperMessage)
@@ -127,7 +127,7 @@ func TestPersistent_Renewal(t *testing.T) {
 	})
 	h.finishRun(run)
 	n := len(run.sent)
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	assert.Len(t, run.sent, n, "no renewal after the run")
 	assert.Contains(t, run.sent[0].Text, "This replaces the previous task deadline.")
 }

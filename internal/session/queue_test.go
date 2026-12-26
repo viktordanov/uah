@@ -131,7 +131,7 @@ func TestSession_RestoresAQueueLongerThanTheEventBuffer(t *testing.T) {
 	require.NotNil(t, s)
 	t.Cleanup(func() { _ = s.Close() })
 	h := &harness{t: t, eng: eng, s: s}
-	run := h.nextRun()
+	run := <-eng.started // not nextRun: the session takes it only once these events are read
 	h.until(isType[session.InputSent])
 	var shown []string
 	for _, e := range h.events {
