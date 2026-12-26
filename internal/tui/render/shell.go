@@ -65,7 +65,7 @@ func (st *Styles) shellLines(it state.Item, w int, now time.Time, details bool) 
 		body = append(append(body[:rows/2:rows/2], fold), body[len(body)-rows+rows/2:]...)
 	}
 	out = append(out, styleLines(body, st.dim)...)
-	if it.Tool != state.ToolRunning && it.Input != state.InputDelivered {
+	if it.Tool != state.ToolRunning && it.Input != state.InputDelivered && it.Input != state.InputCleared {
 		out = append(out, st.dim.Render("  · the agent sees this with your next message"))
 	}
 

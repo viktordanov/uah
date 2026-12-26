@@ -110,6 +110,14 @@ func TestReduce_ShellCommandItem(t *testing.T) {
 	assert.Len(t, s.Items, 1, "the echo updates the item in place")
 }
 
+// TestReduce_ShellCommandCleared: nothing promises the agent a record that
+// a /clear took.
+func TestReduce_ShellCommandCleared(t *testing.T) {
+	s, _ := apply(opened(), session.ShellFinished{At: t0, ID: "sh-1", Result: usershell.Result{Record: usershell.Record{Command: "make"}}, Cleared: true})
+	it, _ := s.Item("msg:sh-1")
+	assert.Equal(t, state.InputCleared, it.Input)
+}
+
 // TestReduce_ShellCommandResumed shows a command from a saved run as a
 // command, not as a user message with tags.
 func TestReduce_ShellCommandResumed(t *testing.T) {

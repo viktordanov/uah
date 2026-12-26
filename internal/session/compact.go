@@ -54,6 +54,7 @@ func (s *Session) Clear() error {
 func (s *Session) onClear() {
 	s.clearPending, s.clearID = true, uuid.NewString()
 	s.clearGoal(false) // as Codex's /clear starts a thread without one
+	s.dropShellRecords()
 	if s.state == StateStarting {
 		s.startClearAt = len(s.startSteers) + 1
 	} else if s.state == StateRunning && s.run != nil {

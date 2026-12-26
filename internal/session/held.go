@@ -103,6 +103,10 @@ func (s *Session) restoreHeld(sc Sidecar) {
 // do not carry the typed tool evidence of an injected notification.
 const reportIDPrefix = "uah-report-"
 
+// shellIDPrefix marks the reports that are records of the user's commands,
+// which a clear drops.
+const shellIDPrefix = reportIDPrefix + "shell-"
+
 // IsReportID distinguishes a notification or captured output from a
 // task, even when both were delivered with the same role and text.
 func IsReportID(id string) bool {
@@ -123,6 +127,9 @@ func DiscoverPaths(id string) bool {
 func heldPrefix(id string) string {
 	if strings.HasPrefix(id, InjectedIDPrefix) {
 		return InjectedIDPrefix
+	}
+	if strings.HasPrefix(id, shellIDPrefix) {
+		return shellIDPrefix
 	}
 	if strings.HasPrefix(id, reportIDPrefix) {
 		return reportIDPrefix
