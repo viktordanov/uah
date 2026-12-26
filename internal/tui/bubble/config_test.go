@@ -51,6 +51,7 @@ func TestTUI_ConfigSavesToTheUserFile(t *testing.T) {
 	dr.typeText("hi")
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("• hello")
+	dr.waitIdle() // the run's end would come between the two changes
 
 	dr.typeText("/config")
 	dr.key(term.KeyEnter, 0)

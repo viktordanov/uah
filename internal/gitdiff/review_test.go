@@ -25,6 +25,7 @@ func snapshot(t *testing.T, dir string, target gitdiff.ReviewTarget) *gitdiff.Re
 }
 
 func TestReviewMapTargets(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	src := "package a\n\nfunc keep() {}\nfunc alsoKeep() {}\nfunc old() {}\n"
 	r.write("old.go", src)
@@ -99,6 +100,7 @@ func supportsRefExists(t *testing.T, dir string) bool {
 }
 
 func TestReviewMapUnbornAndMovedRefs(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("x.go", "old\n")
 	r.git("add", "x.go")
@@ -137,6 +139,7 @@ func repoWithEmptyBase(t *testing.T) *repo {
 }
 
 func TestReviewMapBounds(t *testing.T) {
+	t.Parallel()
 	r := repoWithEmptyBase(t)
 	for i := range 210 {
 		r.write(fmt.Sprintf("%03d-%s", i, strings.Repeat("x", 130)), "secret body")
@@ -151,6 +154,7 @@ func TestReviewMapBounds(t *testing.T) {
 }
 
 func TestReviewMapSkipsFilterAndLink(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("a.txt", "before\n")
 	r.commit("initial")
@@ -172,6 +176,7 @@ func TestReviewMapSkipsFilterAndLink(t *testing.T) {
 }
 
 func TestReviewMapMixedHunk(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("x", "one\ndeleted\nkeep\nkeep2\nold\n")
 	r.commit("initial")
@@ -185,6 +190,7 @@ func TestReviewMapMixedHunk(t *testing.T) {
 }
 
 func TestReviewMapIndexAndExecutableChanges(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("a", "initial\n")
 	r.commit("base")
@@ -203,6 +209,7 @@ func TestReviewMapIndexAndExecutableChanges(t *testing.T) {
 }
 
 func TestReviewMapShallowBoundary(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("a", "unchanged\nbefore\n")
 	r.commit("base")
@@ -222,6 +229,7 @@ func TestReviewMapShallowBoundary(t *testing.T) {
 }
 
 func TestReviewMapRootAndMergeFirstParent(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("root", "root\n")
 	base := r.commit("initial\n\nparent " + strings.Repeat("a", 40))
@@ -241,6 +249,7 @@ func TestReviewMapRootAndMergeFirstParent(t *testing.T) {
 }
 
 func TestReviewMapTrackedLineLimit(t *testing.T) {
+	t.Parallel()
 	t.Run("one hunk", func(t *testing.T) {
 		r := repoWithEmptyBase(t)
 		r.write("a", "kept\n")
@@ -314,6 +323,7 @@ func TestReviewMapBlankContextAndOutputOverrides(t *testing.T) {
 }
 
 func TestReviewMapRenameLimit(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	names := []string{"a", "b"}
 	for _, name := range names {
@@ -333,9 +343,10 @@ func TestReviewMapRenameLimit(t *testing.T) {
 }
 
 func TestReviewMapUnresolvedHEAD(t *testing.T) {
+	t.Parallel()
 	for _, broken := range []string{"attached missing", "detached missing", "packed missing", "damaged commit", "malformed branch", "dangling branch", "blob", "tree", "non-branch"} {
 		t.Run(broken, func(t *testing.T) {
-			t.Setenv("GIT_DEFAULT_REF_FORMAT", "files")
+			t.Parallel()
 			r := newRepo(t)
 			r.write("file", "tracked\n")
 			head := r.commit("base")
@@ -377,6 +388,7 @@ func TestReviewMapUnresolvedHEAD(t *testing.T) {
 }
 
 func TestReviewMapRootTrailingWhitespace(t *testing.T) {
+	t.Parallel()
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	sibling := newRepoAt(t, filepath.Join(parent, "project"))

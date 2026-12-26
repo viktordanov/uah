@@ -2,8 +2,12 @@ package contextprep
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -56,7 +60,7 @@ type Checkout struct {
 // the prepared context without repeating the status or file listing.
 func CurrentCheckout(ctx context.Context, workspace string) Checkout {
 	c := Checkout{Workspace: workspace}
-	if workspace == "" {
+	if workspace == "" || outsideGit(workspace) {
 		return c
 	}
 	// One command on an ordinary branch. On an unborn branch rev-parse
@@ -86,6 +90,30 @@ func CurrentCheckout(ctx context.Context, workspace string) Checkout {
 	}
 
 	return c
+}
+
+// outsideGit reports that no repository can hold the workspace: neither it
+// nor a folder above it has a .git entry, and no variable names one. That
+// is every request's answer in a plain folder, without starting git. In any
+// doubt it reports false, and git decides.
+func outsideGit(workspace string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(workspace)
+	if err != nil || !filepath.IsAbs(dir) {
+		return false
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return true
+		}
+		dir = parent
+	}
 }
 
 // Git prints both paths verbatim. If the separator is ambiguous, ask

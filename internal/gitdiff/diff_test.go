@@ -2,6 +2,7 @@ package gitdiff_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,8 +17,22 @@ import (
 	"github.com/viktordanov/uah/internal/patch"
 )
 
+// TestMain isolates every repository of the package, so its tests can run
+// side by side: a test that sets a variable itself cannot.
+func TestMain(m *testing.M) {
+	for name, value := range map[string]string{
+		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_DEFAULT_REF_FORMAT": "files",
+	} {
+		if err := os.Setenv(name, value); err != nil {
+			fmt.Fprintln(os.Stderr, "isolate git:", err)
+			os.Exit(1)
+		}
+	}
+	os.Exit(m.Run())
+}
+
 // repo is a temporary git repository, isolated from the user's and the
-// system's git configuration.
+// system's git configuration (TestMain).
 type repo struct {
 	t   *testing.T
 	dir string
@@ -30,8 +45,6 @@ func newRepo(t *testing.T) *repo {
 
 func newRepoAt(t *testing.T, dir string) *repo {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	r := &repo{t: t, dir: dir}
 	r.git("init", "-q", "-b", "main")
@@ -85,6 +98,7 @@ func lines(f gitdiff.File) []patch.DiffLine {
 // an unstaged edit, a staged new file, a deletion, a rename, and untracked
 // text, binary, and large files, from a subdirectory of the work tree.
 func TestCollect_StagedUnstagedUntracked(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("a.go", "package a\n\nfunc A() int {\n\treturn 1\n}\n")
 	r.write("gone.txt", "bye\n")
@@ -141,6 +155,7 @@ func TestCollect_StagedUnstagedUntracked(t *testing.T) {
 
 // TestCollect_TrackedBinary notes a changed binary file git tracks.
 func TestCollect_TrackedBinary(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("img.bin", "\x00\x01")
 	r.commit("first")
@@ -155,6 +170,7 @@ func TestCollect_TrackedBinary(t *testing.T) {
 
 // TestCollect_BeforeTheFirstCommit diffs against the empty tree.
 func TestCollect_BeforeTheFirstCommit(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("staged.txt", "a\n")
 	r.git("add", "staged.txt")
@@ -167,6 +183,7 @@ func TestCollect_BeforeTheFirstCommit(t *testing.T) {
 }
 
 func TestCollect_CleanTree(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("a.txt", "a\n")
 	r.commit("first")
@@ -188,6 +205,7 @@ func TestCollect_NotARepo(t *testing.T) {
 // TestRefs lists the branches with the default first, the recent
 // commits newest first, and a branch's merge base.
 func TestRefs(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("a.txt", "a\n")
 	base := r.commit("first")

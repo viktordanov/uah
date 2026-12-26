@@ -24,8 +24,10 @@ func addCheckout(t *testing.T, parent *repo, path string) *repo {
 }
 
 func TestReviewDirtySubmodule(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"tracked", "untracked", "staged", "nested", "filter"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			r := newRepo(t)
 			sub := addCheckout(t, r, "dir b/inner")
 			if change == "nested" {
@@ -68,6 +70,7 @@ func TestReviewDirtySubmodule(t *testing.T) {
 }
 
 func TestReviewCleanSubmoduleMove(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	sub := addCheckout(t, r, "module")
 	before := snapshot(t, r.dir, gitdiff.ReviewTarget{})
@@ -80,6 +83,7 @@ func TestReviewCleanSubmoduleMove(t *testing.T) {
 }
 
 func TestReviewUninitializedSubmodule(t *testing.T) {
+	t.Parallel()
 	r := repoWithEmptyBase(t)
 	id := r.git("rev-parse", "HEAD")
 	r.git("update-index", "--add", "--cacheinfo", "160000,"+id+",module")
@@ -91,8 +95,10 @@ func TestReviewUninitializedSubmodule(t *testing.T) {
 }
 
 func TestReviewSubmoduleLosesRevision(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"uninitialized", "unborn", "moved"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			r := newRepo(t)
 			sub := addCheckout(t, r, "module")
 			// Recheck the checkout independently, even if a worktree
